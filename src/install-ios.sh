@@ -4,10 +4,18 @@
 # into it. Built into the launcher (CMakeLists.txt) and run by Net.cpp, which reads "STAGE: " lines as progress
 # and the last other line as the error.
 #   install-ios.sh --app Oblivion.app --game GAME_FOLDER [--plugins Plugins.txt] [--device UDID]
+#   install-ios.sh --devices                                the connected devices, as "DEVICE: UDID NAME" lines
+#   install-ios.sh [--device UDID] --pull-saves DIR | --push-saves DIR      Sync my saves: the app's saves into DIR, or DIR's into
+#                                                           the app (exit 3: no device, 4: the app isn't on it)
 set -e
-APP= GAME= PLUGINS= DEVICE=
+APP= GAME= PLUGINS= DEVICE= PULL= PUSH= LIST=
+BUNDLE_ID=io.github.viblivion
+SAVES="Documents/My Games/Oblivion/Saves"
 while [ $# -gt 0 ]; do
     case $1 in
+    --devices) LIST=1 ;;
+    --pull-saves) PULL=$2; shift ;;
+    --push-saves) PUSH=$2; shift ;;
     --app) APP=$2; shift ;;
     --game) GAME=$2; shift ;;
     --plugins) PLUGINS=$2; shift ;;
@@ -25,13 +33,46 @@ trap 'rm -rf "$W"' EXIT INT TERM
 echo "STAGE: Looking for your iPhone or iPad..."
 if [ -z "$DEVICE" ]; then
     xcrun devicectl list devices --json-output "$W/devices.json" >/dev/null 2>&1 || fail "Xcode couldn't list devices."
-    DEVICE=$(/usr/bin/python3 -I -c '
+    /usr/bin/python3 -I -c '
 import json, sys
 for d in json.load(open(sys.argv[1]))["result"]["devices"]:
     p, c = d.get("hardwareProperties", {}), d.get("connectionProperties", {})
     if p.get("reality") == "physical" and c.get("pairingState") == "paired" and c.get("tunnelState") != "unavailable":
-        print(p["udid"]); break' "$W/devices.json")
-    [ -n "$DEVICE" ] || fail "No iPhone or iPad is connected. Connect it with a cable, unlock it and tap Trust; the first time, also turn on Developer Mode (Settings, Privacy & Security)."
+        print(p["udid"], d.get("deviceProperties", {}).get("name", "iPhone or iPad"))' "$W/devices.json" >"$W/found.txt"
+    if [ -n "$LIST" ]; then
+        sed 's/^/DEVICE: /' "$W/found.txt"
+        exit 0
+    fi
+    DEVICE=$(head -n1 "$W/found.txt" | cut -d' ' -f1)
+    if [ -z "$DEVICE" ]; then
+        [ -n "$PULL$PUSH" ] && exit 3
+        fail "No iPhone or iPad is connected. Connect it with a cable, unlock it and tap Trust; the first time, also turn on Developer Mode (Settings, Privacy & Security)."
+    fi
+fi
+
+if [ -n "$PULL" ]; then
+    echo "STAGE: Reading the saves on your iPhone or iPad..."
+    if ! xcrun devicectl device info files --device "$DEVICE" --domain-type appDataContainer \
+            --domain-identifier "$BUNDLE_ID" --subdirectory Documents >"$W/list.txt" 2>&1; then
+        grep -qiE "not installed|no such|could not find|invalid.*identifier" "$W/list.txt" && exit 4
+        fail "Couldn't read Oblivion's files on your device: $(grep -m1 -iE 'error|failed|unlock' "$W/list.txt" | sed 's/^ *//')"
+    fi
+    mkdir -p "$PULL"
+    grep -q "My Games/Oblivion/Saves" "$W/list.txt" || exit 0   # no saves there yet
+    xcrun devicectl device copy from --device "$DEVICE" --domain-type appDataContainer --domain-identifier "$BUNDLE_ID" \
+        --source "$SAVES" --destination "$PULL" >"$W/copy.log" 2>&1 ||
+        fail "Copying the saves from your device failed: $(grep -m1 -iE 'error|failed|unlock' "$W/copy.log" | sed 's/^ *//')"
+    exit 0
+fi
+if [ -n "$PUSH" ]; then
+    echo "STAGE: Copying saves to your iPhone or iPad..."
+    for f in "$PUSH"/*; do
+        [ -f "$f" ] || continue
+        xcrun devicectl device copy to --device "$DEVICE" --domain-type appDataContainer --domain-identifier "$BUNDLE_ID" \
+            --source "$f" --destination "$SAVES/$(basename "$f")" >"$W/copy.log" 2>&1 ||
+            fail "Copying $(basename "$f") to your device failed: $(grep -m1 -iE 'error|failed|space|unlock' "$W/copy.log" | sed 's/^ *//')"
+    done
+    exit 0
 fi
 IDENTITY=$(security find-identity -v -p codesigning | awk '/[0-9]+\) [0-9A-F]{40}/ {print $2; exit}')
 [ -n "$IDENTITY" ] || fail "No signing certificate on this Mac. Sign in to Xcode with your Apple ID (Settings, Accounts) and let it make one."

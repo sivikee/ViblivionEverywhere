@@ -22,6 +22,14 @@ namespace ve
     // it on the device connected over USB and copies akGame's game into it. Returns the version. Throws gog::Failure.
     std::string InstallToIos(const std::string& akGame, gog::Job& akJob);
 
+    // Sync my saves: the game's saves here, on any connected Switch SD card (a mounted drive with switch/oblivion)
+    // and on a connected iPhone or iPad (macOS with Xcode), made the same both ways. Each save goes where it is
+    // missing; where copies differ the newest wins, a save with its OBSE co-save as one. Nothing is deleted, and a
+    // save about to be replaced is first kept in <user folder>/SaveSyncBackup. Returns what it did, for the player.
+    std::string SyncSaves(const std::string& akGame, gog::Job& akJob);
+    // Where this computer's install keeps its saves.
+    std::string LocalSavesFolder(const std::string& akGame);
+
     // Brings viblivion in akGame to its latest release, downloading only when that is newer than what is there.
     // Returns the version akGame has after; *apUpdated says whether it downloaded. Throws gog::Failure.
     std::string Update(const std::string& akGame, gog::Job& akJob, bool* apUpdated);

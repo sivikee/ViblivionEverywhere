@@ -8,6 +8,7 @@
 //   ViblivionEverywhere --check setup_*.exe    tests the installer's files against their checksums
 //   ViblivionEverywhere --parts setup_*.exe    checks the .bin parts are beside it
 //   ViblivionEverywhere --to-switch CARD       copies the game and viblivion's latest Switch build to an SD card
+//   ViblivionEverywhere --sync-saves           makes the saves here, on a Switch card and on an iPhone/iPad the same
 //   ViblivionEverywhere --to-ios               signs and installs viblivion's iOS build on the connected iPhone or
 //                                              iPad and copies the game into it (macOS with Xcode)
 //   ViblivionEverywhere --render out.bmp       draws the window into a file (the tests)
@@ -70,7 +71,7 @@ const int kColumnX = 302, kPlayY = 103, kExitY = 342;
 const int kRowY[3] = {182, 222, 262};
 // The menu's rows (Play, Install from GOG, Install to Switch, Update viblivion, Exit), at the original's spacing.
 // Play and Exit on the original art's rows; the text rows between them.
-const int kMenuY[6] = {142, 182, 212, 242, 272, 302};
+const int kMenuY[7] = {142, 182, 206, 230, 254, 278, 302};
 // The dialog before the game is installed.
 const int kDialogWidth = 460, kDialogHeight = 220;
 // On every screen of the launcher.
@@ -515,7 +516,7 @@ struct Texture
     }
 };
 
-enum class Action { Play, Install, Switch, Ios, Update, Exit, Cancel };
+enum class Action { Play, Install, Switch, Ios, Sync, Update, Exit, Cancel };
 
 struct Button
 {
@@ -614,12 +615,13 @@ public:
             bool bPlayable = bGame && !GameBinary(kGame).empty();
             kButtons.push_back({Action::Play, "Play", bArt ? kPlay : nullptr, {kColumnX, kMenuY[0], 250, 40}, bPlayable && bFree});
             kButtons.push_back({Action::Install, bGame ? "Reinstall from GOG" : "Install from GOG", nullptr,
-                                {kColumnX, kMenuY[1], 250, 30}, bFree});
-            kButtons.push_back({Action::Switch, "Install to Switch", nullptr, {kColumnX, kMenuY[2], 250, 30}, bGame && bFree});
-            kButtons.push_back({Action::Ios, "Install to iPhone/iPad", nullptr, {kColumnX, kMenuY[3], 250, 30}, bGame && bFree});
-            kButtons.push_back({Action::Update, "Update viblivion", nullptr, {kColumnX, kMenuY[4], 250, 30},
+                                {kColumnX, kMenuY[1], 250, 24}, bFree});
+            kButtons.push_back({Action::Switch, "Install to Switch", nullptr, {kColumnX, kMenuY[2], 250, 24}, bGame && bFree});
+            kButtons.push_back({Action::Ios, "Install to iPhone/iPad", nullptr, {kColumnX, kMenuY[3], 250, 24}, bGame && bFree});
+            kButtons.push_back({Action::Sync, "Sync my saves", nullptr, {kColumnX, kMenuY[4], 250, 24}, bGame && bFree});
+            kButtons.push_back({Action::Update, "Update viblivion", nullptr, {kColumnX, kMenuY[5], 250, 24},
                                 bFree && !ve::Platform().empty()});
-            kButtons.push_back({Action::Exit, "Exit", bArt ? kExit : nullptr, {kColumnX, kMenuY[5], 250, 40}, true});
+            kButtons.push_back({Action::Exit, "Exit", bArt ? kExit : nullptr, {kColumnX, kMenuY[6], 250, 40}, true});
         }
         if (iSelected < 0 || iSelected >= (int)kButtons.size() || !kButtons[iSelected].bEnabled)
             iSelected = FirstEnabled(0, 1);
@@ -643,9 +645,9 @@ public:
             {
                 // One line under the menu: what just happened, else the viblivion version.
                 if (!kNote.empty())
-                    DrawText(kNote, 15, kInk, 427, kMenuY[5] + 46, true);
+                    DrawText(kNote, 15, kInk, 427, kMenuY[6] + 46, true);
                 else if (std::string kLine = Checking() ? "Checking for the latest viblivion..." : kStatus; !kLine.empty())
-                    DrawText(kLine, 13, kFaded, 427, kMenuY[5] + 48, true);
+                    DrawText(kLine, 13, kFaded, 427, kMenuY[6] + 48, true);
             }
             DrawText(kCredit, 13, kCreditInk, kWidth / 2, 386, true);
         }
@@ -774,7 +776,8 @@ private:
     int iSelected = 0;
     State eState = State::Menu;
     int iShownWidth = 0, iShownHeight = 0;
-    enum class Job { Gog, Update, Switch, Ios } eJob = Job::Gog;
+    enum class Job { Gog, Update, Switch, Ios, Sync } eJob = Job::Gog;
+    std::string kSyncReport;   // what Sync my saves did
     std::string kIosTag;   // the iOS build Install to iPhone put on the device
     std::string kStatus, kWarning;   // the viblivion version line; the Switch copy's warning
     bool bUpdated = false, bLaidOutBusy = false, bHaveGame = false, bUpdateShown = false;
@@ -984,7 +987,8 @@ private:
             Blit(Art(iId), b.kRect);
             return;
         }
-        const float fPx = 26;
+        // 26 px on a full row; smaller on the narrower rows between Play and Exit.
+        const float fPx = b.kRect.h >= 40 ? 26.f : b.kRect.h * 0.84f;
         static const Font s_kMeasure;
         int cx = b.kRect.x + b.kRect.w / 2, cy = b.kRect.y + b.kRect.h / 2;
         if (bBoxed)
@@ -993,9 +997,9 @@ private:
             SDL_Surface* s = s_kMeasure.Render(b.kLabel, fPx, kInk);
             int w = s ? s->w : 200;
             SDL_FreeSurface(s);
-            DrawBox(cx, cy, w + 16, 33);
+            DrawBox(cx, cy, w + 16, (int)(fPx * 1.27f));
         }
-        DrawText(b.kLabel, fPx, b.bEnabled ? kInk : kFaded, cx, cy - 18, true);
+        DrawText(b.kLabel, fPx, b.bEnabled ? kInk : kFaded, cx, cy - (int)(fPx * 0.69f), true);
     }
 
     // The job's stage over the game's loading bar (its top left at x, y) and the percentage under it; or apStage,
@@ -1113,6 +1117,10 @@ private:
         case Action::Ios:
             BeginIos();
             break;
+        case Action::Sync:
+            kNote.clear();
+            StartJob(Job::Sync, [this] { kSyncReport = ve::SyncSaves(kGame, kJob); });
+            break;
         case Action::Update:
             kNote.clear();
             BeginUpdate(true);
@@ -1140,6 +1148,19 @@ private:
                 kStatus = kHave.empty() ? std::string(bCancelled ? "viblivion not downloaded" : "Couldn't download viblivion")
                                         : "viblivion " + kHave + (bCancelled ? "" : " (couldn't check for a newer one)");
                 printf("viblivion update: %s\n", kError.c_str());
+            }
+            return;
+        }
+        if (eJob == Job::Sync)
+        {
+            if (bCancelled)
+                kNote = "Cancelled.";
+            else if (!kError.empty())
+                SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, "Sync my saves", kError.c_str(), pWindow);
+            else
+            {
+                kNote = "Saves synced.";
+                SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "Sync my saves", kSyncReport.c_str(), pWindow);
             }
             return;
         }
@@ -1567,7 +1588,7 @@ int Usage()
 {
     fprintf(stderr, "usage: ViblivionEverywhere [setup_*.exe]\n"
                     "       ViblivionEverywhere --update | --install setup_*.exe [--force] | --check setup_*.exe |\n"
-                    "                           --parts setup_*.exe | --to-switch CARD | --to-ios |\n"
+                    "                           --parts setup_*.exe | --to-switch CARD | --to-ios | --sync-saves |\n"
                     "                           --render out.bmp  [--game DIR]\n");
     return 2;
 }
@@ -1607,7 +1628,7 @@ int main(int argc, char** argv)
         else
             return Usage();
     }
-    if (kInstaller.empty() && kMode != "--update" && kMode != "--to-ios")
+    if (kInstaller.empty() && kMode != "--update" && kMode != "--to-ios" && kMode != "--sync-saves")
         return Usage();
     if (kMode == "--render")
         return Render(kInstaller);
@@ -1621,6 +1642,8 @@ int main(int argc, char** argv)
             std::string kTag = ve::Update(kDest, kJob, &bUpdated);
             printf("viblivion %s is in %s%s\n", kTag.c_str(), kDest.c_str(), bUpdated ? " (downloaded)" : " (the latest)");
         }
+        else if (kMode == "--sync-saves")
+            printf("%s\n", ve::SyncSaves(kDest, kJob).c_str());
         else if (kMode == "--to-ios")
         {
             std::string kTag = ve::InstallToIos(kDest, kJob);

@@ -66,6 +66,11 @@ progress on the loading bar; the line under the menu shows the version you have.
   Apple ID, make an empty iOS app with that bundle ID in Xcode and run it on the device once. Apps signed with a
   free Apple ID stop opening after 7 days; install again to renew. On Windows and Linux the button explains that
   it needs a Mac.
+- **Sync my saves.** Makes the saves the same on this computer, on a connected Switch's SD card (mounted here: in a
+  card reader, or over USB with hekate's USB storage) and, on a Mac, on every iPhone and iPad connected over USB with
+  Oblivion on it. Each save goes where it's missing; where copies differ, the newest wins (a save and its OBSE
+  co-save move together). Nothing is deleted, and a save about to be replaced is first kept in the game's
+  `SaveSyncBackup` folder.
 - **Play** starts viblivion's `Oblivion64` and closes the launcher.
 
 Before the game is installed it's a small dialog with Install from GOG and Exit. Once you pick the installer, it
@@ -80,6 +85,7 @@ ViblivionEverywhere --update                  bring viblivion in the game folder
 ViblivionEverywhere --install setup_*.exe     install from GOG (--force replaces files already there)
 ViblivionEverywhere --check setup_*.exe       test a GOG download against its checksums
 ViblivionEverywhere --to-switch /path/to/card copy the game and the latest Switch build to an SD card
+ViblivionEverywhere --sync-saves              make the saves here, on a Switch card and on iPhones/iPads the same
 ViblivionEverywhere --to-ios                  sign and install the iOS build on the connected iPhone or iPad,
                                               and copy the game into it (macOS with Xcode)
 --game DIR                                    the game folder, instead of the launcher's own
