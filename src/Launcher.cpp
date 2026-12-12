@@ -9,8 +9,9 @@
 //   ViblivionEverywhere --parts setup_*.exe    checks the .bin parts are beside it
 //   ViblivionEverywhere --to-switch CARD       copies the game and viblivion's latest Switch build to an SD card
 //   ViblivionEverywhere --sync-saves           makes the saves here, on a Switch card and on an iPhone/iPad the same
-//   ViblivionEverywhere --to-ios               signs and installs viblivion's iOS build on the connected iPhone or
-//                                              iPad and copies the game into it (macOS with Xcode)
+//   ViblivionEverywhere --to-ios [--device UDID]  signs and installs viblivion's iOS build on the connected iPhone or
+//                                              iPad (the first one, without --device) and copies the game into it
+//                                              (macOS with Xcode)
 //   ViblivionEverywhere --render out.bmp       draws the window into a file (the tests)
 //   --game DIR                                 the game folder, instead of the launcher's own
 //
@@ -69,9 +70,9 @@ const int kBackground = 257, kPlay[3] = {273, 274, 275}, kExit[3] = {266, 267, 2
 const int kColumnX = 302, kPlayY = 103, kExitY = 342;
 // The three entries, in the middle of that column at the original's spacing.
 const int kRowY[3] = {182, 222, 262};
-// The menu's rows (Play, Install from GOG, Install to Switch, Update viblivion, Exit), at the original's spacing.
-// Play and Exit on the original art's rows; the text rows between them.
-const int kMenuY[7] = {142, 182, 206, 230, 254, 278, 302};
+// The menu's rows: Play and Exit on the original art's rows (142 and 302); the text rows (Install from GOG, Install to
+// Switch, Install to iPhone/iPad on a Mac, Sync my saves, Update viblivion) spread evenly from 182 to above Exit.
+const int kPlayRowY = 142, kTextRowY = 182, kExitRowY = 302;
 // The dialog before the game is installed.
 const int kDialogWidth = 460, kDialogHeight = 220;
 // On every screen of the launcher.
@@ -613,15 +614,21 @@ public:
         {
             bool bGame = gog::IsGameFolder(kGame);
             bool bPlayable = bGame && !GameBinary(kGame).empty();
-            kButtons.push_back({Action::Play, "Play", bArt ? kPlay : nullptr, {kColumnX, kMenuY[0], 250, 40}, bPlayable && bFree});
-            kButtons.push_back({Action::Install, bGame ? "Reinstall from GOG" : "Install from GOG", nullptr,
-                                {kColumnX, kMenuY[1], 250, 24}, bFree});
-            kButtons.push_back({Action::Switch, "Install to Switch", nullptr, {kColumnX, kMenuY[2], 250, 24}, bGame && bFree});
-            kButtons.push_back({Action::Ios, "Install to iPhone/iPad", nullptr, {kColumnX, kMenuY[3], 250, 24}, bGame && bFree});
-            kButtons.push_back({Action::Sync, "Sync my saves", nullptr, {kColumnX, kMenuY[4], 250, 24}, bGame && bFree});
-            kButtons.push_back({Action::Update, "Update viblivion", nullptr, {kColumnX, kMenuY[5], 250, 24},
-                                bFree && !ve::Platform().empty()});
-            kButtons.push_back({Action::Exit, "Exit", bArt ? kExit : nullptr, {kColumnX, kMenuY[6], 250, 40}, true});
+            kButtons.push_back({Action::Play, "Play", bArt ? kPlay : nullptr, {kColumnX, kPlayRowY, 250, 40}, bPlayable && bFree});
+            struct Row { Action eAction; std::string kLabel; bool bEnabled; };
+            std::vector<Row> kRows = {{Action::Install, bGame ? "Reinstall from GOG" : "Install from GOG", bFree},
+                                      {Action::Switch, "Install to Switch", bGame && bFree}};
+#ifdef __APPLE__
+            // Only a Mac with Xcode can sign and install on an iPhone or iPad.
+            kRows.push_back({Action::Ios, "Install to iPhone/iPad", bGame && bFree});
+#endif
+            kRows.push_back({Action::Sync, "Sync my saves", bGame && bFree});
+            kRows.push_back({Action::Update, "Update viblivion", bFree && !ve::Platform().empty()});
+            const int iStep = (kExitRowY - kTextRowY) / (int)kRows.size();
+            for (size_t i = 0; i < kRows.size(); ++i)
+                kButtons.push_back({kRows[i].eAction, kRows[i].kLabel, nullptr,
+                                    {kColumnX, kTextRowY + (int)i * iStep, 250, iStep}, kRows[i].bEnabled});
+            kButtons.push_back({Action::Exit, "Exit", bArt ? kExit : nullptr, {kColumnX, kExitRowY, 250, 40}, true});
         }
         if (iSelected < 0 || iSelected >= (int)kButtons.size() || !kButtons[iSelected].bEnabled)
             iSelected = FirstEnabled(0, 1);
@@ -645,9 +652,9 @@ public:
             {
                 // One line under the menu: what just happened, else the viblivion version.
                 if (!kNote.empty())
-                    DrawText(kNote, 15, kInk, 427, kMenuY[6] + 46, true);
+                    DrawText(kNote, 15, kInk, 427, kExitRowY + 46, true);
                 else if (std::string kLine = Checking() ? "Checking for the latest viblivion..." : kStatus; !kLine.empty())
-                    DrawText(kLine, 13, kFaded, 427, kMenuY[6] + 48, true);
+                    DrawText(kLine, 13, kFaded, 427, kExitRowY + 48, true);
             }
             DrawText(kCredit, 13, kCreditInk, kWidth / 2, 386, true);
         }
@@ -1253,13 +1260,7 @@ private:
 
     void BeginIos()
     {
-#ifndef __APPLE__
-        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "Install to iPhone/iPad",
-                                 "Installing on an iPhone or iPad needs a Mac with Xcode: Apple lets you sign apps for "
-                                 "your own devices only through it. Copy this game folder to a Mac and use "
-                                 "ViblivionEverywhere there.",
-                                 pWindow);
-#else
+#ifdef __APPLE__
         const SDL_MessageBoxButtonData kChoice[] = {{SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "Cancel"},
                                                     {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 1, "Install"}};
         const char kMsg[] = "Install Oblivion on your iPhone or iPad? Connect it with a cable and unlock it.\n\n"
@@ -1271,10 +1272,50 @@ private:
         int iPressed = 0;
         if (SDL_ShowMessageBox(&kData, &iPressed) || iPressed != 1)
             return;
+        std::string kDevice;
+        if (!PickIosDevice(kDevice))
+            return;
         kNote.clear();
-        StartJob(Job::Ios, [this] { kIosTag = ve::InstallToIos(kGame, kJob); });
+        StartJob(Job::Ios, [this, kDevice] { kIosTag = ve::InstallToIos(kGame, kJob, kDevice); });
 #endif
     }
+
+#ifdef __APPLE__
+    // With more than one iPhone or iPad connected, asks which one gets the game. akDevice: its UDID, or empty when
+    // there is one or none (the install then takes it, or says none is connected). False: cancelled.
+    bool PickIosDevice(std::string& akDevice)
+    {
+        akDevice.clear();
+        std::vector<std::pair<std::string, std::string>> kDevices;
+        try
+        {
+            gog::Job kList;
+            kDevices = ve::IosDevices(kList);
+        }
+        catch (const std::exception&)
+        {
+            return true;   // the install itself says what's wrong
+        }
+        if (kDevices.size() < 2)
+            return true;
+        std::vector<std::string> kNames;
+        for (const auto& d : kDevices)
+            kNames.push_back(d.second);
+        std::vector<SDL_MessageBoxButtonData> kButtonData;
+        for (size_t i = 0; i < kNames.size(); ++i)
+            kButtonData.push_back({i == 0 ? (Uint32)SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT : 0u, (int)i + 1,
+                                   kNames[i].c_str()});
+        kButtonData.push_back({SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "Cancel"});
+        SDL_MessageBoxData kData = {SDL_MESSAGEBOX_INFORMATION, pWindow, "Install to iPhone/iPad",
+                                    "More than one iPhone or iPad is connected. Which one should Oblivion go on?",
+                                    (int)kButtonData.size(), kButtonData.data(), nullptr};
+        int iPressed = 0;
+        if (SDL_ShowMessageBox(&kData, &iPressed) || iPressed < 1 || iPressed > (int)kDevices.size())
+            return false;
+        akDevice = kDevices[iPressed - 1].first;
+        return true;
+    }
+#endif
 
 #ifdef _WIN32
     HWND Hwnd()
@@ -1588,7 +1629,7 @@ int Usage()
 {
     fprintf(stderr, "usage: ViblivionEverywhere [setup_*.exe]\n"
                     "       ViblivionEverywhere --update | --install setup_*.exe [--force] | --check setup_*.exe |\n"
-                    "                           --parts setup_*.exe | --to-switch CARD | --to-ios | --sync-saves |\n"
+                    "                           --parts setup_*.exe | --to-switch CARD | --to-ios [--device UDID] | --sync-saves |\n"
                     "                           --render out.bmp  [--game DIR]\n");
     return 2;
 }
@@ -1615,12 +1656,14 @@ int main(int argc, char** argv)
         return RunWindow(std::string());
     if (kArgs.size() == 1 && kArgs[0].compare(0, 2, "--") != 0)
         return RunWindow(kArgs[0]);
-    std::string kMode = kArgs[0], kInstaller, kDest = GameDir();
+    std::string kMode = kArgs[0], kInstaller, kDest = GameDir(), kDevice;
     bool bForce = false;
     for (size_t i = 1; i < kArgs.size(); ++i)
     {
         if ((kArgs[i] == "--game" || kArgs[i] == "--dest") && i + 1 < kArgs.size())
             kDest = kArgs[++i];
+        else if (kArgs[i] == "--device" && i + 1 < kArgs.size())
+            kDevice = kArgs[++i];
         else if (kArgs[i] == "--force")
             bForce = true;
         else if (kInstaller.empty())
@@ -1646,7 +1689,7 @@ int main(int argc, char** argv)
             printf("%s\n", ve::SyncSaves(kDest, kJob).c_str());
         else if (kMode == "--to-ios")
         {
-            std::string kTag = ve::InstallToIos(kDest, kJob);
+            std::string kTag = ve::InstallToIos(kDest, kJob, kDevice);
             printf("Oblivion (viblivion %s) is on your device. The first time, trust your developer certificate there "
                    "(Settings, General, VPN & Device Management).\n", kTag.c_str());
         }

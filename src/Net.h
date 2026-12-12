@@ -7,6 +7,8 @@
 #include "GogInstall.h"
 
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace ve
 {
@@ -19,8 +21,11 @@ namespace ve
 
     // Install to iPhone or iPad (a Mac with Xcode): downloads viblivion's latest iOS build (sivikee/viblivion's
     // releases; VIBLIVION_IOS_RELEASES_URL overrides), signs it with the player's own development profile, installs
-    // it on the device connected over USB and copies akGame's game into it. Returns the version. Throws gog::Failure.
-    std::string InstallToIos(const std::string& akGame, gog::Job& akJob);
+    // it on the device connected over USB (akDevice's UDID; empty: the first one) and copies akGame's game into it.
+    // Returns the version. Throws gog::Failure.
+    std::string InstallToIos(const std::string& akGame, gog::Job& akJob, const std::string& akDevice = std::string());
+    // The iPhones and iPads connected over USB and paired with this Mac, as UDID and name; empty elsewhere.
+    std::vector<std::pair<std::string, std::string>> IosDevices(gog::Job& akJob);
 
     // Sync my saves: the game's saves here, on any connected Switch SD card (a mounted drive with switch/oblivion)
     // and on a connected iPhone or iPad (macOS with Xcode), made the same both ways. Each save goes where it is

@@ -494,11 +494,32 @@ static int RunIosScript(const std::vector<std::string>& akArgs, const std::strin
 }
 #endif
 
-std::string InstallToIos(const std::string& akGame, gog::Job& akJob)
+std::vector<std::pair<std::string, std::string>> IosDevices(gog::Job& akJob)
+{
+    std::vector<std::pair<std::string, std::string>> kDevices;
+#ifdef __APPLE__
+    gog::WorkFolder kWork(TempDir(), "viblivion-devices-");
+    std::string kScript = kWork.kPath + "/install-ios.sh";
+    std::ofstream(fs::u8path(kScript), std::ios::binary).write((const char*)kInstallIosScript, kInstallIosScriptSize);
+    gog::RunTool({"/bin/sh", kScript, "--devices"}, akJob, [&](const std::string& akLine) {
+        if (akLine.compare(0, 8, "DEVICE: ") != 0)
+            return;
+        std::string k = akLine.substr(8);
+        size_t i = k.find(' ');
+        kDevices.push_back({k.substr(0, i), i == std::string::npos ? "your iPhone or iPad" : k.substr(i + 1)});
+    });
+#else
+    (void)akJob;
+#endif
+    return kDevices;
+}
+
+std::string InstallToIos(const std::string& akGame, gog::Job& akJob, const std::string& akDevice)
 {
 #ifndef __APPLE__
     (void)akGame;
     (void)akJob;
+    (void)akDevice;
     throw Failure("Installing on an iPhone or iPad needs a Mac with Xcode: Apple lets you sign apps for your own "
                   "devices only through it. Copy this game folder to a Mac and use ViblivionEverywhere there.");
 #else
@@ -534,6 +555,11 @@ std::string InstallToIos(const std::string& akGame, gog::Job& akJob)
     if (kApp.empty())
         throw Failure("The download " + r.kName + " holds no app.");
     std::vector<std::string> kArgs = {"--app", kApp, "--game", akGame};
+    if (!akDevice.empty())
+    {
+        kArgs.push_back("--device");
+        kArgs.push_back(akDevice);
+    }
     std::string kPlugins = gog::PluginsFile(akGame);
     if (!kPlugins.empty() && fs::exists(fs::u8path(kPlugins), ec))
     {
@@ -673,20 +699,8 @@ std::string SyncSaves(const std::string& akGame, gog::Job& akJob)
 #ifdef __APPLE__
     {
         // Every connected iPhone and iPad with Oblivion on it.
-        std::vector<std::pair<std::string, std::string>> kDevices;   // UDID, name
+        std::vector<std::pair<std::string, std::string>> kDevices = IosDevices(akJob);   // UDID, name
         std::string kLast;
-        {
-            std::string kScript = kWork.kPath + "/install-ios.sh";
-            std::ofstream(fs::u8path(kScript), std::ios::binary)
-                .write((const char*)kInstallIosScript, kInstallIosScriptSize);
-            gog::RunTool({"/bin/sh", kScript, "--devices"}, akJob, [&](const std::string& akLine) {
-                if (akLine.compare(0, 8, "DEVICE: ") != 0)
-                    return;
-                std::string k = akLine.substr(8);
-                size_t i = k.find(' ');
-                kDevices.push_back({k.substr(0, i), i == std::string::npos ? "your iPhone or iPad" : k.substr(i + 1)});
-            });
-        }
         if (akJob.bCancel)
             throw Failure("Cancelled");
         for (size_t d = 0; d < kDevices.size(); ++d)

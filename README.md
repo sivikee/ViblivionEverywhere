@@ -55,7 +55,8 @@ progress on the loading bar; the line under the menu shows the version you have.
   files already on the card are kept, so running it again only copies what's missing (and brings the Switch build up
   to date). Then start Oblivion from the Homebrew Menu (hold R while starting a game).
 - **Install to iPhone/iPad** (a Mac with [Xcode](https://apps.apple.com/app/xcode/id497799835), signed in to your
-  Apple ID). Connect the device with a cable and unlock it. It downloads the latest iOS build of viblivion (the
+  Apple ID; the button shows only on a Mac). Connect the device with a cable and unlock it; with more than one
+  connected, it asks which one. It downloads the latest iOS build of viblivion (the
   [iOS port](https://github.com/sivikee/viblivion/tree/ios), published in
   [its releases](https://github.com/sivikee/viblivion/releases)), signs it with your own developer profile,
   installs it, and copies Data, `Oblivion_default.ini` and `Plugins.txt` into the app. The first time, trust your
@@ -86,8 +87,9 @@ ViblivionEverywhere --install setup_*.exe     install from GOG (--force replaces
 ViblivionEverywhere --check setup_*.exe       test a GOG download against its checksums
 ViblivionEverywhere --to-switch /path/to/card copy the game and the latest Switch build to an SD card
 ViblivionEverywhere --sync-saves              make the saves here, on a Switch card and on iPhones/iPads the same
-ViblivionEverywhere --to-ios                  sign and install the iOS build on the connected iPhone or iPad,
-                                              and copy the game into it (macOS with Xcode)
+ViblivionEverywhere --to-ios [--device UDID]  sign and install the iOS build on the connected iPhone or iPad
+                                              (the first one, without --device), and copy the game into it
+                                              (macOS with Xcode)
 --game DIR                                    the game folder, instead of the launcher's own
 ```
 
