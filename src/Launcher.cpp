@@ -58,8 +58,8 @@ const int kBackground = 257, kPlay[3] = {273, 274, 275}, kExit[3] = {266, 267, 2
 const int kColumnX = 302, kPlayY = 103, kExitY = 342;
 // The three entries, in the middle of that column at the original's spacing.
 const int kRowY[3] = {182, 222, 262};
-// The menu's four rows (Play, Install from GOG, Install to Switch, Exit), at the original's spacing.
-const int kMenuY[4] = {162, 202, 242, 282};
+// The menu's rows (Play, Install from GOG, Install to Switch, Update viblivion, Exit), at the original's spacing.
+const int kMenuY[5] = {142, 182, 222, 262, 302};
 // The dialog before the game is installed.
 const int kDialogWidth = 460, kDialogHeight = 220;
 // On every screen of the launcher.
@@ -451,7 +451,7 @@ struct Texture
     }
 };
 
-enum class Action { Play, Install, Switch, Exit, Cancel };
+enum class Action { Play, Install, Switch, Update, Exit, Cancel };
 
 struct Button
 {
@@ -512,7 +512,7 @@ public:
     int Height() const { return Dialog() ? kDialogHeight : kHeight; }
 
     // A job whose progress the window shows; a quick update check runs behind the menu instead.
-    bool Busy() const { return eState == State::Working && (eJob != Job::Update || kJob.bLong); }
+    bool Busy() const { return eState == State::Working && (eJob != Job::Update || kJob.bLong || bUpdateShown); }
     bool Checking() const { return eState == State::Working && !Busy(); }
 
     void Layout()
@@ -542,7 +542,9 @@ public:
             kButtons.push_back({Action::Play, "Play", bArt ? kPlay : nullptr, {kColumnX, kMenuY[0], 250, 40}, bPlayable && bFree});
             kButtons.push_back({Action::Install, "Install from GOG", nullptr, {kColumnX, kMenuY[1], 250, 40}, bFree});
             kButtons.push_back({Action::Switch, "Install to Switch", nullptr, {kColumnX, kMenuY[2], 250, 40}, bGame && bFree});
-            kButtons.push_back({Action::Exit, "Exit", bArt ? kExit : nullptr, {kColumnX, kMenuY[3], 250, 40}, true});
+            kButtons.push_back({Action::Update, "Update viblivion", nullptr, {kColumnX, kMenuY[3], 250, 40},
+                                bFree && !ve::Platform().empty()});
+            kButtons.push_back({Action::Exit, "Exit", bArt ? kExit : nullptr, {kColumnX, kMenuY[4], 250, 40}, true});
         }
         if (iSelected < 0 || iSelected >= (int)kButtons.size() || !kButtons[iSelected].bEnabled)
             iSelected = FirstEnabled(0, 1);
@@ -564,13 +566,13 @@ public:
                 DrawProgress(427, kRowY[0] - 8, 427 - kRibbonWidth / 2, kRowY[1] - 10);
             else
             {
+                // One line under the menu: what just happened, else the viblivion version.
                 if (!kNote.empty())
-                    DrawText(kNote, 15, kInk, 427, kMenuY[3] + 46, true);
-                std::string kLine = Checking() ? "Checking for the latest viblivion..." : kStatus;
-                if (!kLine.empty())
-                    DrawText(kLine, 13, kFaded, 427, kMenuY[3] + 70, true);
+                    DrawText(kNote, 15, kInk, 427, kMenuY[4] + 46, true);
+                else if (std::string kLine = Checking() ? "Checking for the latest viblivion..." : kStatus; !kLine.empty())
+                    DrawText(kLine, 13, kFaded, 427, kMenuY[4] + 48, true);
             }
-            DrawText(kCredit, 13, kCreditInk, kWidth / 2, 384, true);
+            DrawText(kCredit, 13, kCreditInk, kWidth / 2, 386, true);
         }
         for (size_t i = 0; i < kButtons.size(); ++i)
             DrawButton(kButtons[i], (int)i == iSelected);
@@ -699,7 +701,7 @@ private:
     int iShownWidth = 0, iShownHeight = 0;
     enum class Job { Gog, Update, Switch } eJob = Job::Gog;
     std::string kStatus, kWarning;   // the viblivion version line; the Switch copy's warning
-    bool bUpdated = false, bLaidOutBusy = false, bHaveGame = false;
+    bool bUpdated = false, bLaidOutBusy = false, bHaveGame = false, bUpdateShown = false;
     Texture kTrack, kFill, kMedallion, kSlider;   // the loading bar, painted on first use
     Uint32 uiInstallStart = 0;
     std::string kNote, kError, kTemp;
@@ -1032,6 +1034,10 @@ private:
             if (std::string k = PickCard(); !k.empty())
                 BeginSwitch(k);
             break;
+        case Action::Update:
+            kNote.clear();
+            BeginUpdate(true);
+            break;
         }
     }
 
@@ -1042,6 +1048,12 @@ private:
         if (eJob == Job::Update)
         {
             std::string kHave = ve::InstalledVersion(kGame);
+            if (bUpdateShown)   // asked for with Update viblivion: say what came of it
+                kNote = bCancelled       ? "Cancelled."
+                        : !kError.empty() ? "Couldn't reach viblivion's releases."
+                        : bUpdated       ? "Updated to viblivion " + kHave + "."
+                                         : "viblivion " + kHave + " is the latest.";
+            bUpdateShown = false;
             if (kError.empty())
                 kStatus = "viblivion " + kHave + (bUpdated ? ", just downloaded" : ", the latest");
             else
@@ -1096,9 +1108,11 @@ private:
         iSelected = FirstEnabled(0, 1);
     }
 
-    void BeginUpdate()
+    // abShown: asked for with the button, so its progress shows even while it only checks.
+    void BeginUpdate(bool abShown = false)
     {
         bUpdated = false;
+        bUpdateShown = abShown;
         StartJob(Job::Update, [this] { ve::Update(kGame, kJob, &bUpdated); });
     }
 

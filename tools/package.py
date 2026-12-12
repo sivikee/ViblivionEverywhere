@@ -1,7 +1,7 @@
 # Packs a built launcher for a release:
 #   python3 -I tools/package.py <platform> <version> [--binary build/ViblivionEverywhere] [--out dist] [--strip]
-# platform: linux-x86_64, linux-aarch64 or macos-arm64. Writes <out>/ViblivionEverywhere-<version>-<platform>.tar.gz
-# (Linux) or .zip (macOS), laid out to extract into an empty folder (or a game folder): the launcher, README.txt and
+# platform: linux-x86_64, linux-aarch64 or macos-arm64. Writes <out>/ViblivionEverywhere-<platform>.tar.gz (Linux) or
+# .zip (macOS), its version in README.txt, laid out to extract into an empty folder (or a game folder): the launcher, README.txt and
 # licenses/ (this project's, stb_truetype's, the font's and, in a static build, SDL2's).
 import argparse, os, shutil, subprocess, sys, tarfile, tempfile, zipfile
 
@@ -62,7 +62,8 @@ def main():
             elif not src.startswith('build/'):
                 sys.exit(f'missing {src}')
         os.makedirs(a.out, exist_ok=True)
-        name = f'ViblivionEverywhere-{a.version}-{a.platform}'
+        # No version in the name, so releases/latest/download/<name> always gives the newest (the README's buttons).
+        name = f'ViblivionEverywhere-{a.platform}'
         files = sorted(os.path.relpath(os.path.join(d, f), stage) for d, _, fs in os.walk(stage) for f in fs)
         if mac:
             out = os.path.join(a.out, name + '.zip')

@@ -1,5 +1,10 @@
 # ViblivionEverywhere
 
+[![Download for macOS](https://img.shields.io/badge/Download-macOS_%28Apple_silicon%29-6E6E73?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/sivikee/ViblivionEverywhere/releases/latest/download/ViblivionEverywhere-macos-arm64.zip)
+[![Download for Linux x86_64](https://img.shields.io/badge/Download-Linux_x86__64-6E6E73?style=for-the-badge&logo=linux&logoColor=white)](https://github.com/sivikee/ViblivionEverywhere/releases/latest/download/ViblivionEverywhere-linux-x86_64.tar.gz)
+[![Download for Linux ARM64](https://img.shields.io/badge/Download-Linux_ARM64-6E6E73?style=for-the-badge&logo=linux&logoColor=white)](https://github.com/sivikee/ViblivionEverywhere/releases/latest/download/ViblivionEverywhere-linux-aarch64.tar.gz)
+[![Latest release](https://img.shields.io/github/v/release/sivikee/ViblivionEverywhere?style=for-the-badge&label=Latest&color=8B2A1E)](https://github.com/sivikee/ViblivionEverywhere/releases/latest)
+
 A launcher for [viblivion](https://github.com/new-coke/viblivion), the native 64-bit port of The Elder Scrolls IV:
 Oblivion, on Linux and macOS. It keeps viblivion up to date, installs the game from GOG's Windows installer and
 copies it to a Nintendo Switch, in the style of the original game's launcher.
@@ -25,13 +30,15 @@ The launcher credits viblivion and tes4decomp on every screen too.
 
 ## Using it
 
-1. Download your platform's archive from [Releases](https://github.com/sivikee/ViblivionEverywhere/releases) and
-   extract it into an empty folder, or into the folder that holds your Oblivion Data.
+1. Download your platform's archive with the buttons above (or from
+   [Releases](https://github.com/sivikee/ViblivionEverywhere/releases)) and extract it into an empty folder, or into
+   the folder that holds your Oblivion Data.
 2. macOS only, once: `xattr -dr com.apple.quarantine /path/to/that/folder`.
 3. Run `ViblivionEverywhere` there.
 
 Each time it starts, it checks viblivion's latest release and downloads it into that folder when it's newer than what
-the folder has. Offline, it keeps the version already there.
+the folder has. Offline, it keeps the version already there. **Update viblivion** checks again on demand, with its
+progress on the loading bar; the line under the menu shows the version you have.
 
 - **Install from GOG.** GOG's installer only runs on Windows. Pick the offline installer's `setup_*.exe` (its
   `setup_*-1.bin` and `-2.bin` parts beside it) and the game unpacks into the folder, with GOG's `Plugins.txt`

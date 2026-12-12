@@ -255,14 +255,14 @@ class Window(Base):
         stand_in_launcher_exe(os.path.join(folder, 'OblivionLauncher.exe'))
         data = self.render(folder)
         self.assertEqual(bmp_pixel(data, 20, 20), BACK)                        # the background bitmap
-        # Play's lettering moved from its original row (y 103) to the first menu row (162), Exit's from 342 to the
-        # fourth (282), below Install from GOG and Install to Switch.
-        self.assertEqual(bmp_pixel(data, 302 + 120, 162 + 20), INK)
-        self.assertEqual(bmp_pixel(data, 302 + 120, 282 + 20), INK)
+        # Play's lettering moved from its original row (y 103) to the first menu row (142), Exit's from 342 to the
+        # fifth (302), below Install from GOG, Install to Switch and Update viblivion.
+        self.assertEqual(bmp_pixel(data, 302 + 120, 142 + 20), INK)
+        self.assertEqual(bmp_pixel(data, 302 + 120, 302 + 20), INK)
         self.assertEqual(bmp_pixel(data, 302 + 120, 103 + 20), BACK)
         self.assertEqual(bmp_pixel(data, 302 + 120, 342 + 20), BACK)
         # Around the lettering only the background shows: the bitmaps' parchment is cut away.
-        self.assertEqual(bmp_pixel(data, 302 + 30, 162 + 20), BACK)
+        self.assertEqual(bmp_pixel(data, 302 + 30, 142 + 20), BACK)
 
 
 # --- Stand-in viblivion releases ------------------------------------------------------------------------------------
@@ -452,6 +452,8 @@ class Package(unittest.TestCase):
             for name in ('licenses/ViblivionEverywhere-LICENSE.txt', 'licenses/stb-LICENSE.txt',
                          'licenses/UncialAntiqua-OFL.txt'):
                 self.assertIn(name, names)
+            self.assertTrue(os.path.basename(out).startswith('ViblivionEverywhere-' + plat + '.'), out)
+            self.assertIn('v9', readme)
             self.assertIn('new-coke', readme)
             self.assertIn('tes4decomp', readme)
         finally:
