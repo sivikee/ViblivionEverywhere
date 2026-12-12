@@ -8,6 +8,8 @@
 //   ViblivionEverywhere --check setup_*.exe    tests the installer's files against their checksums
 //   ViblivionEverywhere --parts setup_*.exe    checks the .bin parts are beside it
 //   ViblivionEverywhere --to-switch CARD       copies the game and viblivion's latest Switch build to an SD card
+//   ViblivionEverywhere --to-ios               signs and installs viblivion's iOS build on the connected iPhone or
+//                                              iPad and copies the game into it (macOS with Xcode)
 //   ViblivionEverywhere --render out.bmp       draws the window into a file (the tests)
 //   --game DIR                                 the game folder, instead of the launcher's own
 //
@@ -67,7 +69,8 @@ const int kColumnX = 302, kPlayY = 103, kExitY = 342;
 // The three entries, in the middle of that column at the original's spacing.
 const int kRowY[3] = {182, 222, 262};
 // The menu's rows (Play, Install from GOG, Install to Switch, Update viblivion, Exit), at the original's spacing.
-const int kMenuY[5] = {142, 182, 222, 262, 302};
+// Play and Exit on the original art's rows; the text rows between them.
+const int kMenuY[6] = {142, 182, 212, 242, 272, 302};
 // The dialog before the game is installed.
 const int kDialogWidth = 460, kDialogHeight = 220;
 // On every screen of the launcher.
@@ -512,7 +515,7 @@ struct Texture
     }
 };
 
-enum class Action { Play, Install, Switch, Update, Exit, Cancel };
+enum class Action { Play, Install, Switch, Ios, Update, Exit, Cancel };
 
 struct Button
 {
@@ -610,11 +613,13 @@ public:
             bool bGame = gog::IsGameFolder(kGame);
             bool bPlayable = bGame && !GameBinary(kGame).empty();
             kButtons.push_back({Action::Play, "Play", bArt ? kPlay : nullptr, {kColumnX, kMenuY[0], 250, 40}, bPlayable && bFree});
-            kButtons.push_back({Action::Install, "Install from GOG", nullptr, {kColumnX, kMenuY[1], 250, 40}, bFree});
-            kButtons.push_back({Action::Switch, "Install to Switch", nullptr, {kColumnX, kMenuY[2], 250, 40}, bGame && bFree});
-            kButtons.push_back({Action::Update, "Update viblivion", nullptr, {kColumnX, kMenuY[3], 250, 40},
+            kButtons.push_back({Action::Install, bGame ? "Reinstall from GOG" : "Install from GOG", nullptr,
+                                {kColumnX, kMenuY[1], 250, 30}, bFree});
+            kButtons.push_back({Action::Switch, "Install to Switch", nullptr, {kColumnX, kMenuY[2], 250, 30}, bGame && bFree});
+            kButtons.push_back({Action::Ios, "Install to iPhone/iPad", nullptr, {kColumnX, kMenuY[3], 250, 30}, bGame && bFree});
+            kButtons.push_back({Action::Update, "Update viblivion", nullptr, {kColumnX, kMenuY[4], 250, 30},
                                 bFree && !ve::Platform().empty()});
-            kButtons.push_back({Action::Exit, "Exit", bArt ? kExit : nullptr, {kColumnX, kMenuY[4], 250, 40}, true});
+            kButtons.push_back({Action::Exit, "Exit", bArt ? kExit : nullptr, {kColumnX, kMenuY[5], 250, 40}, true});
         }
         if (iSelected < 0 || iSelected >= (int)kButtons.size() || !kButtons[iSelected].bEnabled)
             iSelected = FirstEnabled(0, 1);
@@ -638,9 +643,9 @@ public:
             {
                 // One line under the menu: what just happened, else the viblivion version.
                 if (!kNote.empty())
-                    DrawText(kNote, 15, kInk, 427, kMenuY[4] + 46, true);
+                    DrawText(kNote, 15, kInk, 427, kMenuY[5] + 46, true);
                 else if (std::string kLine = Checking() ? "Checking for the latest viblivion..." : kStatus; !kLine.empty())
-                    DrawText(kLine, 13, kFaded, 427, kMenuY[4] + 48, true);
+                    DrawText(kLine, 13, kFaded, 427, kMenuY[5] + 48, true);
             }
             DrawText(kCredit, 13, kCreditInk, kWidth / 2, 386, true);
         }
@@ -769,7 +774,8 @@ private:
     int iSelected = 0;
     State eState = State::Menu;
     int iShownWidth = 0, iShownHeight = 0;
-    enum class Job { Gog, Update, Switch } eJob = Job::Gog;
+    enum class Job { Gog, Update, Switch, Ios } eJob = Job::Gog;
+    std::string kIosTag;   // the iOS build Install to iPhone put on the device
     std::string kStatus, kWarning;   // the viblivion version line; the Switch copy's warning
     bool bUpdated = false, bLaidOutBusy = false, bHaveGame = false, bUpdateShown = false;
     Texture kTrack, kFill, kMedallion, kSlider;   // the loading bar, painted on first use
@@ -1104,6 +1110,9 @@ private:
             if (std::string k = PickCard(); !k.empty())
                 BeginSwitch(k);
             break;
+        case Action::Ios:
+            BeginIos();
+            break;
         case Action::Update:
             kNote.clear();
             BeginUpdate(true);
@@ -1131,6 +1140,23 @@ private:
                 kStatus = kHave.empty() ? std::string(bCancelled ? "viblivion not downloaded" : "Couldn't download viblivion")
                                         : "viblivion " + kHave + (bCancelled ? "" : " (couldn't check for a newer one)");
                 printf("viblivion update: %s\n", kError.c_str());
+            }
+            return;
+        }
+        if (eJob == Job::Ios)
+        {
+            if (bCancelled)
+                kNote = "Cancelled.";
+            else if (!kError.empty())
+                SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Install to iPhone/iPad", kError.c_str(), pWindow);
+            else
+            {
+                kNote = "Installed on your device.";
+                std::string kMsg = "Oblivion (viblivion " + kIosTag + ") is on your iPhone or iPad. The first time, "
+                                   "trust your developer certificate there (Settings, General, VPN & Device "
+                                   "Management), then start Oblivion from the Home Screen.\n\nWithout a controller "
+                                   "it shows touch controls; connecting one hides them.";
+                SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "Install to iPhone/iPad", kMsg.c_str(), pWindow);
             }
             return;
         }
@@ -1204,6 +1230,31 @@ private:
         StartJob(Job::Switch, [this, akCard] { kWarning = ve::InstallToSwitch(kGame, akCard, kJob); });
     }
 
+    void BeginIos()
+    {
+#ifndef __APPLE__
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "Install to iPhone/iPad",
+                                 "Installing on an iPhone or iPad needs a Mac with Xcode: Apple lets you sign apps for "
+                                 "your own devices only through it. Copy this game folder to a Mac and use "
+                                 "ViblivionEverywhere there.",
+                                 pWindow);
+#else
+        const SDL_MessageBoxButtonData kChoice[] = {{SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "Cancel"},
+                                                    {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 1, "Install"}};
+        const char kMsg[] = "Install Oblivion on your iPhone or iPad? Connect it with a cable and unlock it.\n\n"
+                            "It downloads viblivion's latest iOS build, signs it with your Apple ID's developer "
+                            "profile (Xcode, signed in to your account) and copies the game to the device (about "
+                            "5.5 GB).";
+        SDL_MessageBoxData kData = {SDL_MESSAGEBOX_INFORMATION, pWindow, "Install to iPhone/iPad", kMsg, 2, kChoice,
+                                    nullptr};
+        int iPressed = 0;
+        if (SDL_ShowMessageBox(&kData, &iPressed) || iPressed != 1)
+            return;
+        kNote.clear();
+        StartJob(Job::Ios, [this] { kIosTag = ve::InstallToIos(kGame, kJob); });
+#endif
+    }
+
 #ifdef _WIN32
     HWND Hwnd()
     {
@@ -1270,12 +1321,14 @@ private:
             SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, "Install from GOG", e.what(), pWindow);
             return;
         }
-        if (gog::IsGameFolder(kGame))
+        const bool bReinstall = gog::IsGameFolder(kGame);
+        if (bReinstall)
         {
             const SDL_MessageBoxButtonData kChoice[] = {{SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "Cancel"},
-                                                        {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 1, "Install"}};
-            std::string kMsg = "Oblivion is already in " + kGame + ". Install again? Files already there are kept.";
-            SDL_MessageBoxData kData = {SDL_MESSAGEBOX_INFORMATION, pWindow, "Install from GOG", kMsg.c_str(), 2,
+                                                        {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 1, "Reinstall"}};
+            std::string kMsg = "Reinstall Oblivion from GOG into " + kGame +
+                               "? The game's files are replaced with the installer's; saves and settings stay.";
+            SDL_MessageBoxData kData = {SDL_MESSAGEBOX_INFORMATION, pWindow, "Reinstall from GOG", kMsg.c_str(), 2,
                                         kChoice, nullptr};
             int iPressed = 0;
             if (SDL_ShowMessageBox(&kData, &iPressed) || iPressed != 1)
@@ -1315,7 +1368,7 @@ private:
         bUnpackingArt = bNeedArt;
         if (bNeedArt)
             kJob.SetStage("Unpacking the launcher...");
-        kWorker = std::thread([this, akInstaller, bNeedArt] {
+        kWorker = std::thread([this, akInstaller, bNeedArt, bReinstall] {
             try
             {
                 if (bNeedArt)
@@ -1335,7 +1388,7 @@ private:
                         kJob.Log(std::string("No launcher art from the installer: ") + e.what());
                     }
                 }
-                gog::Install(akInstaller, kGame, false, kJob);
+                gog::Install(akInstaller, kGame, bReinstall, kJob);   // a reinstall replaces the files there
             }
             catch (const std::exception& e)
             {
@@ -1514,7 +1567,8 @@ int Usage()
 {
     fprintf(stderr, "usage: ViblivionEverywhere [setup_*.exe]\n"
                     "       ViblivionEverywhere --update | --install setup_*.exe [--force] | --check setup_*.exe |\n"
-                    "                           --parts setup_*.exe | --to-switch CARD | --render out.bmp  [--game DIR]\n");
+                    "                           --parts setup_*.exe | --to-switch CARD | --to-ios |\n"
+                    "                           --render out.bmp  [--game DIR]\n");
     return 2;
 }
 }
@@ -1553,7 +1607,7 @@ int main(int argc, char** argv)
         else
             return Usage();
     }
-    if (kInstaller.empty() && kMode != "--update")
+    if (kInstaller.empty() && kMode != "--update" && kMode != "--to-ios")
         return Usage();
     if (kMode == "--render")
         return Render(kInstaller);
@@ -1566,6 +1620,12 @@ int main(int argc, char** argv)
             bool bUpdated = false;
             std::string kTag = ve::Update(kDest, kJob, &bUpdated);
             printf("viblivion %s is in %s%s\n", kTag.c_str(), kDest.c_str(), bUpdated ? " (downloaded)" : " (the latest)");
+        }
+        else if (kMode == "--to-ios")
+        {
+            std::string kTag = ve::InstallToIos(kDest, kJob);
+            printf("Oblivion (viblivion %s) is on your device. The first time, trust your developer certificate there "
+                   "(Settings, General, VPN & Device Management).\n", kTag.c_str());
         }
         else if (kMode == "--to-switch")
         {

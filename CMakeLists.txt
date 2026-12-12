@@ -26,7 +26,19 @@ if(NOT EXISTS ${FONT_C} OR ${FONT} IS_NEWER_THAN ${FONT_C})
          "const unsigned int kLauncherFontSize = sizeof(kLauncherFont);\n")
 endif()
 
-add_executable(ViblivionEverywhere src/Launcher.cpp src/GogInstall.cpp src/Net.cpp ${FONT_C})
+# Install to iPhone's script (src/install-ios.sh) as a C array too.
+set(IOS_SCRIPT ${CMAKE_CURRENT_SOURCE_DIR}/src/install-ios.sh)
+set(IOS_SCRIPT_C ${CMAKE_CURRENT_BINARY_DIR}/InstallIosScript.c)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${IOS_SCRIPT})
+if(NOT EXISTS ${IOS_SCRIPT_C} OR ${IOS_SCRIPT} IS_NEWER_THAN ${IOS_SCRIPT_C})
+    file(READ ${IOS_SCRIPT} HEX HEX)
+    string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," HEX "${HEX}")
+    file(WRITE ${IOS_SCRIPT_C} "/* src/install-ios.sh */\n"
+         "const unsigned char kInstallIosScript[] = {${HEX}};\n"
+         "const unsigned int kInstallIosScriptSize = sizeof(kInstallIosScript);\n")
+endif()
+
+add_executable(ViblivionEverywhere src/Launcher.cpp src/GogInstall.cpp src/Net.cpp ${FONT_C} ${IOS_SCRIPT_C})
 set_target_properties(ViblivionEverywhere PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
 # build/ViblivionEverywhere(.exe) with every generator, Visual Studio's per-configuration folders included.
 set_target_properties(ViblivionEverywhere PROPERTIES RUNTIME_OUTPUT_DIRECTORY $<1:${CMAKE_BINARY_DIR}>)

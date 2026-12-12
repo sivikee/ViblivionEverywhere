@@ -26,6 +26,8 @@ namespace ve
 namespace
 {
     const char kReleases[] = "https://api.github.com/repos/new-coke/viblivion/releases/latest";
+    // viblivion has no iOS release of its own yet: the fork that carries the iOS port publishes it.
+    const char kIosReleases[] = "https://api.github.com/repos/sivikee/viblivion/releases/latest";
     const char kVersionFile[] = ".viblivion-version";
 #ifdef _WIN32
     const char kGameBinary[] = "Oblivion64.exe";
@@ -109,9 +111,12 @@ namespace
     }
 
     // viblivion's latest release and its asset whose name ends in akSuffix.
-    Release Latest(const std::string& akSuffix, gog::Job& akJob)
+    // apUrl: another repository's latest release (the iOS builds').
+    Release Latest(const std::string& akSuffix, gog::Job& akJob, const char* apUrl = nullptr)
     {
         const char* pUrl = getenv("VIBLIVION_RELEASES_URL");
+        if (apUrl)
+            pUrl = apUrl;
         gog::WorkFolder kWork(TempDir(), "viblivion-api-");
         std::string kFile = kWork.kPath + "/latest.json";
         Fetch(pUrl && *pUrl ? pUrl : kReleases, kFile, akJob);
@@ -453,4 +458,77 @@ std::string InstallToSwitch(const std::string& akGame, const std::string& akCard
               (uiKept ? ", kept " + std::to_string(uiKept) + " already on the card" : std::string()));
     return kWarning;
 }
+
+#ifdef __APPLE__
+extern "C" const unsigned char kInstallIosScript[];
+extern "C" const unsigned int kInstallIosScriptSize;
+#endif
+
+std::string InstallToIos(const std::string& akGame, gog::Job& akJob)
+{
+#ifndef __APPLE__
+    (void)akGame;
+    (void)akJob;
+    throw Failure("Installing on an iPhone or iPad needs a Mac with Xcode: Apple lets you sign apps for your own "
+                  "devices only through it. Copy this game folder to a Mac and use ViblivionEverywhere there.");
+#else
+    if (!gog::IsGameFolder(akGame))
+        throw Failure("There's no game here to copy yet: install it first.");
+    akJob.fProgress = -1.f;
+    akJob.SetStage("Checking for the latest viblivion for iOS...");
+    const char* pUrl = getenv("VIBLIVION_IOS_RELEASES_URL");
+    Release r;
+    try
+    {
+        r = Latest("-ios.ipa", akJob, pUrl && *pUrl ? pUrl : kIosReleases);
+    }
+    catch (const Failure& e)
+    {
+        if (akJob.bCancel)
+            throw;
+        throw Failure(std::string("No iOS build of viblivion to download (") + e.what() + ").");
+    }
+    gog::WorkFolder kWork(TempDir(), "viblivion-ios-");
+    std::string kIpa = kWork.kPath + "/" + r.kName;
+    Download(r, "viblivion for iOS", kIpa, akJob);
+    akJob.fProgress = -1.f;
+    akJob.SetStage("Unpacking viblivion for iOS...");
+    std::string kOpen = kWork.kPath + "/open";
+    fs::create_directories(fs::u8path(kOpen));
+    Extract(kIpa, kOpen, akJob);
+    std::string kApp;
+    std::error_code ec;
+    for (const fs::directory_entry& e : fs::directory_iterator(fs::u8path(gog::Child(kOpen, "Payload")), ec))
+        if (e.path().extension() == ".app")
+            kApp = e.path().u8string();
+    if (kApp.empty())
+        throw Failure("The download " + r.kName + " holds no app.");
+    std::string kScript = kWork.kPath + "/install-ios.sh";
+    std::ofstream(fs::u8path(kScript), std::ios::binary)
+        .write((const char*)kInstallIosScript, kInstallIosScriptSize);
+    std::vector<std::string> kArgs = {"/bin/sh", kScript, "--app", kApp, "--game", akGame};
+    std::string kPlugins = gog::PluginsFile(akGame);
+    if (!kPlugins.empty() && fs::exists(fs::u8path(kPlugins), ec))
+    {
+        kArgs.push_back("--plugins");
+        kArgs.push_back(kPlugins);
+    }
+    std::string kLast;
+    int iCode = gog::RunTool(kArgs, akJob, [&](const std::string& akLine) {
+        if (akLine.compare(0, 7, "STAGE: ") == 0)
+            akJob.SetStage(akLine.substr(7));
+        else
+        {
+            kLast = akLine;
+            akJob.Log(akLine);
+        }
+    });
+    if (akJob.bCancel)
+        throw Failure("Cancelled");
+    if (iCode)
+        throw Failure(kLast.empty() ? "Installing on the device failed." : kLast);
+    return r.kTag;
+#endif
+}
+
 }

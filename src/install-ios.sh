@@ -1,0 +1,101 @@
+#!/bin/sh
+# Install to iPhone or iPad (macOS, with Xcode): signs viblivion's iOS app with the player's own development
+# identity and a provisioning profile that covers the connected device, installs it over USB, and copies the game
+# into it. Built into the launcher (CMakeLists.txt) and run by Net.cpp, which reads "STAGE: " lines as progress
+# and the last other line as the error.
+#   install-ios.sh --app Oblivion.app --game GAME_FOLDER [--plugins Plugins.txt] [--device UDID]
+set -e
+APP= GAME= PLUGINS= DEVICE=
+while [ $# -gt 0 ]; do
+    case $1 in
+    --app) APP=$2; shift ;;
+    --game) GAME=$2; shift ;;
+    --plugins) PLUGINS=$2; shift ;;
+    --device) DEVICE=$2; shift ;;
+    *) echo "unknown option $1" >&2; exit 2 ;;
+    esac
+    shift
+done
+fail() { echo "$*" >&2; exit 1; }
+xcrun --find devicectl >/dev/null 2>&1 ||
+    fail "Install to iPhone needs Xcode (free in the App Store). Open it once, and sign in with your Apple ID in its settings (Accounts)."
+W=$(mktemp -d)
+trap 'rm -rf "$W"' EXIT INT TERM
+
+echo "STAGE: Looking for your iPhone or iPad..."
+if [ -z "$DEVICE" ]; then
+    xcrun devicectl list devices --json-output "$W/devices.json" >/dev/null 2>&1 || fail "Xcode couldn't list devices."
+    DEVICE=$(/usr/bin/python3 -I -c '
+import json, sys
+for d in json.load(open(sys.argv[1]))["result"]["devices"]:
+    p, c = d.get("hardwareProperties", {}), d.get("connectionProperties", {})
+    if p.get("reality") == "physical" and c.get("pairingState") == "paired" and c.get("tunnelState") != "unavailable":
+        print(p["udid"]); break' "$W/devices.json")
+    [ -n "$DEVICE" ] || fail "No iPhone or iPad is connected. Connect it with a cable, unlock it and tap Trust; the first time, also turn on Developer Mode (Settings, Privacy & Security)."
+fi
+IDENTITY=$(security find-identity -v -p codesigning | awk '/[0-9]+\) [0-9A-F]{40}/ {print $2; exit}')
+[ -n "$IDENTITY" ] || fail "No signing certificate on this Mac. Sign in to Xcode with your Apple ID (Settings, Accounts) and let it make one."
+BUNDLE_ID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")
+
+echo "STAGE: Signing Oblivion for your device..."
+PROFILE=$(/usr/bin/python3 -I - "$BUNDLE_ID" "$DEVICE" "$IDENTITY" <<'PY'
+import datetime, glob, hashlib, os, plistlib, subprocess, sys
+bundle, device, identity = sys.argv[1:]
+paths = glob.glob(os.path.expanduser('~/Library/Developer/Xcode/UserData/Provisioning Profiles/*.mobileprovision')) + \
+    glob.glob(os.path.expanduser('~/Library/MobileDevice/Provisioning Profiles/*.mobileprovision'))
+best = None
+for p in paths:
+    try:
+        d = plistlib.loads(subprocess.run(['security', 'cms', '-D', '-i', p], capture_output=True, check=True).stdout)
+    except Exception:
+        continue
+    app_id = d['Entitlements']['application-identifier'].split('.', 1)[1]
+    if not (app_id == bundle or (app_id.endswith('*') and bundle.startswith(app_id[:-1]))):
+        continue
+    if device not in d.get('ProvisionedDevices', []) and not d.get('ProvisionsAllDevices'):
+        continue
+    if identity.upper() not in [hashlib.sha1(c).hexdigest().upper() for c in d['DeveloperCertificates']]:
+        continue
+    if d['ExpirationDate'] < datetime.datetime.now():
+        continue
+    if not best or d['ExpirationDate'] > best[1]['ExpirationDate']:
+        best = (p, d)
+if best:
+    print(best[0])
+PY
+)
+[ -n "$PROFILE" ] || fail "No provisioning profile lets this Mac install $BUNDLE_ID on your device. In Xcode, make a new iOS app with the bundle identifier $BUNDLE_ID, pick your Apple ID's team, and run it on the device once; then try again."
+security cms -D -i "$PROFILE" > "$W/profile.plist"
+TEAM=$(/usr/libexec/PlistBuddy -c 'Print :TeamIdentifier:0' "$W/profile.plist")
+A="$W/Oblivion.app"
+cp -R "$APP" "$A"
+cp "$PROFILE" "$A/embedded.mobileprovision"
+cat > "$W/entitlements.plist" <<PL
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>application-identifier</key><string>$TEAM.$BUNDLE_ID</string>
+  <key>com.apple.developer.team-identifier</key><string>$TEAM</string>
+  <key>get-task-allow</key><true/>
+</dict></plist>
+PL
+for f in "$A"/Frameworks/*.framework; do
+    [ -d "$f" ] && codesign --force --sign "$IDENTITY" --timestamp=none "$f" >/dev/null 2>&1
+done
+codesign --force --sign "$IDENTITY" --timestamp=none --entitlements "$W/entitlements.plist" "$A" >/dev/null 2>&1 ||
+    fail "Signing failed. Is your Mac's keychain unlocked?"
+
+echo "STAGE: Installing on your device..."
+xcrun devicectl device install app --device "$DEVICE" "$A" >"$W/install.log" 2>&1 ||
+    fail "Installing failed: $(grep -m1 -iE 'error|failed|unlock|developer mode' "$W/install.log" | sed 's/^ *//')"
+
+copy() {
+    xcrun devicectl device copy to --device "$DEVICE" --domain-type appDataContainer --domain-identifier "$BUNDLE_ID" \
+        --source "$1" --destination "Documents/$2" >"$W/copy.log" 2>&1 ||
+        fail "Copying $2 failed: $(grep -m1 -iE 'error|failed|space|unlock' "$W/copy.log" | sed 's/^ *//')"
+}
+echo "STAGE: Copying the game ($(du -sh "$GAME/Data" | cut -f1 | tr -d ' ')) to your device..."
+copy "$GAME/Data" Data
+[ -f "$GAME/Oblivion_default.ini" ] && copy "$GAME/Oblivion_default.ini" Oblivion_default.ini
+[ -n "$PLUGINS" ] && [ -f "$PLUGINS" ] && copy "$PLUGINS" Local/Oblivion/Plugins.txt
+echo "STAGE: Done"

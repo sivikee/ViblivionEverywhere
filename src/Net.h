@@ -17,6 +17,11 @@ namespace ve
     // The viblivion version in akGame (written when the launcher put it there); empty when unknown.
     std::string InstalledVersion(const std::string& akGame);
 
+    // Install to iPhone or iPad (a Mac with Xcode): downloads viblivion's latest iOS build (sivikee/viblivion's
+    // releases; VIBLIVION_IOS_RELEASES_URL overrides), signs it with the player's own development profile, installs
+    // it on the device connected over USB and copies akGame's game into it. Returns the version. Throws gog::Failure.
+    std::string InstallToIos(const std::string& akGame, gog::Job& akJob);
+
     // Brings viblivion in akGame to its latest release, downloading only when that is newer than what is there.
     // Returns the version akGame has after; *apUpdated says whether it downloaded. Throws gog::Failure.
     std::string Update(const std::string& akGame, gog::Job& akJob, bool* apUpdated);

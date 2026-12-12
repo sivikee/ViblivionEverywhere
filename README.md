@@ -8,7 +8,7 @@
 
 A launcher for [viblivion](https://github.com/new-coke/viblivion), the native 64-bit port of The Elder Scrolls IV:
 Oblivion, on Windows, Linux and macOS. It keeps viblivion up to date, installs the game from GOG's offline installer
-and copies it to a Nintendo Switch, in the style of the original game's launcher.
+and copies it to a Nintendo Switch or installs it on an iPhone or iPad, in the style of the original game's launcher.
 
 Needs the original 2006 Oblivion (Game of the Year Deluxe, GOG or Steam), not Oblivion Remastered. No game data or
 game art is included.
@@ -48,11 +48,24 @@ progress on the loading bar; the line under the menu shows the version you have.
   `brew install innoextract` or `sudo apt install innoextract`. Files already in the folder are kept, and Cancel
   leaves nothing behind. On Windows it runs GOG's own installer into the folder instead: its window shows the
   progress and has the Cancel. (The Windows install path is built and tested on GitHub Actions only so far; reports
-  from a real install are welcome.)
+  from a real install are welcome.) Once the game is there the button reads **Reinstall from GOG**, which replaces
+  the game's files with the installer's; saves and settings stay.
 - **Install to Switch.** Pick the Switch's SD card (mounted on this computer). It downloads viblivion's latest Switch
   build to `switch/oblivion` on the card and copies Data, `Plugins.txt` and `Oblivion_default.ini` next to it. Data
   files already on the card are kept, so running it again only copies what's missing (and brings the Switch build up
   to date). Then start Oblivion from the Homebrew Menu (hold R while starting a game).
+- **Install to iPhone/iPad** (a Mac with [Xcode](https://apps.apple.com/app/xcode/id497799835), signed in to your
+  Apple ID). Connect the device with a cable and unlock it. It downloads the latest iOS build of viblivion (the
+  [iOS port](https://github.com/sivikee/viblivion/tree/ios), published in
+  [its releases](https://github.com/sivikee/viblivion/releases)), signs it with your own developer profile,
+  installs it, and copies Data, `Oblivion_default.ini` and `Plugins.txt` into the app. The first time, trust your
+  developer certificate on the device (Settings, General, VPN & Device Management) and turn on Developer Mode if it
+  asks. On the device, touch controls show in play while no controller is connected, menus take taps, a tap skips
+  a movie, and text fields bring up the keyboard. It needs a provisioning profile that covers the app's bundle ID
+  (`io.github.viblivion`) on your device: with a paid developer account Xcode makes a wildcard one; with a free
+  Apple ID, make an empty iOS app with that bundle ID in Xcode and run it on the device once. Apps signed with a
+  free Apple ID stop opening after 7 days; install again to renew. On Windows and Linux the button explains that
+  it needs a Mac.
 - **Play** starts viblivion's `Oblivion64` and closes the launcher.
 
 Before the game is installed it's a small dialog with Install from GOG and Exit. Once you pick the installer, it
@@ -67,6 +80,8 @@ ViblivionEverywhere --update                  bring viblivion in the game folder
 ViblivionEverywhere --install setup_*.exe     install from GOG (--force replaces files already there)
 ViblivionEverywhere --check setup_*.exe       test a GOG download against its checksums
 ViblivionEverywhere --to-switch /path/to/card copy the game and the latest Switch build to an SD card
+ViblivionEverywhere --to-ios                  sign and install the iOS build on the connected iPhone or iPad,
+                                              and copy the game into it (macOS with Xcode)
 --game DIR                                    the game folder, instead of the launcher's own
 ```
 
