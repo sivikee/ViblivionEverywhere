@@ -15,7 +15,7 @@ game art is included.
 
 | No game yet | Getting viblivion | Installing from GOG | Ready |
 |---|---|---|---|
-| ![Dialog](docs/1-dialog.png) | ![Downloading](docs/2-downloading.png) | ![Installing](docs/3-installing.png) | ![Launcher](docs/4-launcher.png) |
+| ![Dialog](docs/1-dialog.png) | ![Downloading](docs/2-downloading.png) | ![Installing](docs/3-installing.png) | ![Launcher](docs/4-launcher-menu.png) |
 
 ## Credits
 
