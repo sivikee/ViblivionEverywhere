@@ -22,7 +22,12 @@ def main():
         shutil.rmtree(d, ignore_errors=True)
     os.makedirs(WORK)
     with tarfile.open(os.path.join(ROOT, 'deps', 'sdl', f'SDL2-{VER}.tar.gz')) as t:
-        t.extractall(WORK, filter='data') if hasattr(tarfile, 'data_filter') else t.extractall(WORK)
+        # Without its links (only its Android sample project has any), which the safe filter would refuse anyway.
+        files = [m for m in t.getmembers() if not (m.issym() or m.islnk())]
+        if hasattr(tarfile, 'data_filter'):
+            t.extractall(WORK, members=files, filter='data')
+        else:
+            t.extractall(WORK, members=files)
     src, build = os.path.join(WORK, f'SDL2-{VER}'), os.path.join(WORK, 'build')
     args = ['-DSDL_SHARED=OFF', '-DSDL_STATIC=ON', '-DSDL_TEST=OFF', f'-DCMAKE_INSTALL_PREFIX={OUT}']
     if sys.platform == 'win32':

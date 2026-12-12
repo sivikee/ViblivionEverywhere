@@ -1521,7 +1521,20 @@ int Usage()
 
 int main(int argc, char** argv)
 {
+#ifdef _WIN32
+    // A GUI program has no console: from a terminal, write to the one it was started from (pipes and files given
+    // as its output stay as they are).
+    if (argc > 1 && !GetStdHandle(STD_ERROR_HANDLE) && AttachConsole(ATTACH_PARENT_PROCESS))
+    {
+        freopen("CONOUT$", "w", stdout);
+        freopen("CONOUT$", "w", stderr);
+    }
+#endif
+#ifdef _WIN32
+    setvbuf(stdout, nullptr, _IONBF, 0);   // MSVC buffers _IOLBF fully: unbuffered, so the log arrives as it goes
+#else
     setvbuf(stdout, nullptr, _IOLBF, 0);   // its log reaches a file or pipe line by line
+#endif
     std::vector<std::string> kArgs(argv + 1, argv + argc);
     if (kArgs.empty() || kArgs[0].compare(0, 4, "-psn") == 0)   // -psn_*: macOS Finder's process serial number
         return RunWindow(std::string());

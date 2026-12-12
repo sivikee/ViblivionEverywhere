@@ -73,13 +73,15 @@ def main():
         os.makedirs(a.out, exist_ok=True)
         # No version in the name, so releases/latest/download/<name> always gives the newest (the README's buttons).
         name = f'ViblivionEverywhere-{a.platform}'
+        # Set here, not taken from the build machine (Windows has no executable bit).
+        mode = lambda rel: 0o755 if rel == exe_name else 0o644
         files = sorted(os.path.relpath(os.path.join(d, f), stage) for d, _, fs in os.walk(stage) for f in fs)
         if mac or win:
             out = os.path.join(a.out, name + '.zip')
             with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
                 for rel in files:
                     info = zipfile.ZipInfo(rel, (2025, 1, 1, 0, 0, 0))
-                    info.external_attr = (os.stat(os.path.join(stage, rel)).st_mode & 0o777 | 0o100000) << 16
+                    info.external_attr = (mode(rel) | 0o100000) << 16
                     info.compress_type = zipfile.ZIP_DEFLATED
                     with open(os.path.join(stage, rel), 'rb') as f:
                         z.writestr(info, f.read())
@@ -88,6 +90,7 @@ def main():
             with tarfile.open(out, 'w:gz') as t:
                 for rel in files:
                     info = t.gettarinfo(os.path.join(stage, rel), rel)
+                    info.mode = mode(rel)
                     info.uid = info.gid = 0
                     info.uname = info.gname = ''
                     with open(os.path.join(stage, rel), 'rb') as f:
