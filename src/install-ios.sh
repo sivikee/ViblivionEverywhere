@@ -1,8 +1,9 @@
 #!/bin/sh
 # Install to iPhone or iPad (macOS, with Xcode): signs viblivion's iOS app with the player's own development
 # identity and a provisioning profile that covers the connected device, installs it over USB, and copies the game
-# into it. Built into the launcher (CMakeLists.txt) and run by Net.cpp, which reads "STAGE: " lines as progress
-# and the last other line as the error.
+# into it; when the game is already on the device (an earlier install), it installs only the app and prints "KEPT: ".
+# Built into the launcher (CMakeLists.txt) and run by Net.cpp, which reads "STAGE: " lines as progress and the last
+# other line as the error.
 #   install-ios.sh --app Oblivion.app --game GAME_FOLDER [--plugins Plugins.txt] [--device UDID]
 #   install-ios.sh --devices                                the connected devices, as "DEVICE: UDID NAME" lines
 #   install-ios.sh [--device UDID] --pull-saves DIR | --push-saves DIR      Sync my saves: the app's saves into DIR, or DIR's into
@@ -135,6 +136,13 @@ copy() {
         --source "$1" --destination "Documents/$2" >"$W/copy.log" 2>&1 ||
         fail "Copying $2 failed: $(grep -m1 -iE 'error|failed|space|unlock' "$W/copy.log" | sed 's/^ *//')"
 }
+# An update: the game is there from an earlier install (installing keeps the app's files), so only the app changes.
+if xcrun devicectl device info files --device "$DEVICE" --domain-type appDataContainer --domain-identifier "$BUNDLE_ID" \
+        --subdirectory Documents/Data >"$W/data.txt" 2>&1 && grep -qi "Oblivion.esm" "$W/data.txt"; then
+    echo "KEPT: the game files already on the device"
+    echo "STAGE: Done"
+    exit 0
+fi
 echo "STAGE: Copying the game ($(du -sh "$GAME/Data" | cut -f1 | tr -d ' ')) to your device..."
 copy "$GAME/Data" Data
 [ -f "$GAME/Oblivion_default.ini" ] && copy "$GAME/Oblivion_default.ini" Oblivion_default.ini

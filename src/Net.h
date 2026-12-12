@@ -21,9 +21,11 @@ namespace ve
 
     // Install to iPhone or iPad (a Mac with Xcode): downloads viblivion's latest iOS build (sivikee/viblivion's
     // releases; VIBLIVION_IOS_RELEASES_URL overrides), signs it with the player's own development profile, installs
-    // it on the device connected over USB (akDevice's UDID; empty: the first one) and copies akGame's game into it.
-    // Returns the version. Throws gog::Failure.
-    std::string InstallToIos(const std::string& akGame, gog::Job& akJob, const std::string& akDevice = std::string());
+    // it on the device connected over USB (akDevice's UDID; empty: the first one) and copies akGame's game into it,
+    // unless the game is there already from an earlier install (an update: *apKeptGame). Returns the version.
+    // Throws gog::Failure.
+    std::string InstallToIos(const std::string& akGame, gog::Job& akJob, const std::string& akDevice = std::string(),
+                             bool* apKeptGame = nullptr);
     // The iPhones and iPads connected over USB and paired with this Mac, as UDID and name; empty elsewhere.
     std::vector<std::pair<std::string, std::string>> IosDevices(gog::Job& akJob);
 

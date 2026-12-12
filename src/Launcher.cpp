@@ -786,6 +786,7 @@ private:
     enum class Job { Gog, Update, Switch, Ios, Sync } eJob = Job::Gog;
     std::string kSyncReport;   // what Sync my saves did
     std::string kIosTag;   // the iOS build Install to iPhone put on the device
+    bool bIosKeptGame = false;   // ...as an update: the game was there already
     std::string kStatus, kWarning;   // the viblivion version line; the Switch copy's warning
     bool bUpdated = false, bLaidOutBusy = false, bHaveGame = false, bUpdateShown = false;
     Texture kTrack, kFill, kMedallion, kSlider;   // the loading bar, painted on first use
@@ -1177,6 +1178,13 @@ private:
                 kNote = "Cancelled.";
             else if (!kError.empty())
                 SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Install to iPhone/iPad", kError.c_str(), pWindow);
+            else if (bIosKeptGame)
+            {
+                kNote = "Updated on your device.";
+                std::string kMsg = "Oblivion on your iPhone or iPad now runs viblivion " + kIosTag +
+                                   ". Its game files and saves there were kept.";
+                SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "Install to iPhone/iPad", kMsg.c_str(), pWindow);
+            }
             else
             {
                 kNote = "Installed on your device.";
@@ -1266,7 +1274,8 @@ private:
         const char kMsg[] = "Install Oblivion on your iPhone or iPad? Connect it with a cable and unlock it.\n\n"
                             "It downloads viblivion's latest iOS build, signs it with your Apple ID's developer "
                             "profile (Xcode, signed in to your account) and copies the game to the device (about "
-                            "5.5 GB).";
+                            "5.5 GB). Already there? Then it only updates the app, and the game files and saves "
+                            "there stay.";
         SDL_MessageBoxData kData = {SDL_MESSAGEBOX_INFORMATION, pWindow, "Install to iPhone/iPad", kMsg, 2, kChoice,
                                     nullptr};
         int iPressed = 0;
@@ -1276,7 +1285,7 @@ private:
         if (!PickIosDevice(kDevice))
             return;
         kNote.clear();
-        StartJob(Job::Ios, [this, kDevice] { kIosTag = ve::InstallToIos(kGame, kJob, kDevice); });
+        StartJob(Job::Ios, [this, kDevice] { kIosTag = ve::InstallToIos(kGame, kJob, kDevice, &bIosKeptGame); });
 #endif
     }
 
@@ -1689,9 +1698,14 @@ int main(int argc, char** argv)
             printf("%s\n", ve::SyncSaves(kDest, kJob).c_str());
         else if (kMode == "--to-ios")
         {
-            std::string kTag = ve::InstallToIos(kDest, kJob, kDevice);
-            printf("Oblivion (viblivion %s) is on your device. The first time, trust your developer certificate there "
-                   "(Settings, General, VPN & Device Management).\n", kTag.c_str());
+            bool bKept = false;
+            std::string kTag = ve::InstallToIos(kDest, kJob, kDevice, &bKept);
+            if (bKept)
+                printf("Oblivion on your device now runs viblivion %s (its game files and saves there were kept).\n",
+                       kTag.c_str());
+            else
+                printf("Oblivion (viblivion %s) is on your device. The first time, trust your developer certificate "
+                       "there (Settings, General, VPN & Device Management).\n", kTag.c_str());
         }
         else if (kMode == "--to-switch")
         {

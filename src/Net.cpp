@@ -514,8 +514,10 @@ std::vector<std::pair<std::string, std::string>> IosDevices(gog::Job& akJob)
     return kDevices;
 }
 
-std::string InstallToIos(const std::string& akGame, gog::Job& akJob, const std::string& akDevice)
+std::string InstallToIos(const std::string& akGame, gog::Job& akJob, const std::string& akDevice, bool* apKeptGame)
 {
+    if (apKeptGame)
+        *apKeptGame = false;
 #ifndef __APPLE__
     (void)akGame;
     (void)akJob;
@@ -572,6 +574,8 @@ std::string InstallToIos(const std::string& akGame, gog::Job& akJob, const std::
         throw Failure("Cancelled");
     if (iCode)
         throw Failure(kLast.empty() ? "Installing on the device failed." : kLast);
+    if (apKeptGame)
+        *apKeptGame = kLast.compare(0, 6, "KEPT: ") == 0;
     return r.kTag;
 #endif
 }

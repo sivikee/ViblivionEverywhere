@@ -59,7 +59,8 @@ progress on the loading bar; the line under the menu shows the version you have.
   connected, it asks which one. It downloads the latest iOS build of viblivion (the
   [iOS port](https://github.com/sivikee/viblivion/tree/ios), published in
   [its releases](https://github.com/sivikee/viblivion/releases)), signs it with your own developer profile,
-  installs it, and copies Data, `Oblivion_default.ini` and `Plugins.txt` into the app. The first time, trust your
+  installs it, and copies Data, `Oblivion_default.ini` and `Plugins.txt` into the app. Run it again for a new iOS
+  build: with the game already on the device, it only updates the app and keeps the game files and saves there. The first time, trust your
   developer certificate on the device (Settings, General, VPN & Device Management) and turn on Developer Mode if it
   asks. On the device, touch controls show in play while no controller is connected, menus take taps, a tap skips
   a movie, and text fields bring up the keyboard. It needs a provisioning profile that covers the app's bundle ID
