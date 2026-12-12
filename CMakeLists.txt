@@ -1,0 +1,46 @@
+# ViblivionEverywhere: the launcher for viblivion on Linux and macOS.
+#   python3 -I tools/get_deps.py && cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Release && ninja -C build
+# Release builds put SDL2 inside the binary: tools/get_deps.py --sdl, tools/build_sdl.sh, then -DVE_STATIC_SDL=ON.
+cmake_minimum_required(VERSION 3.20)
+project(ViblivionEverywhere C CXX)
+
+option(VE_STATIC_SDL "link the static SDL2 from tools/build_sdl.sh (build/sdl2)" OFF)
+
+set(DEPS ${CMAKE_CURRENT_SOURCE_DIR}/deps)
+set(FONT ${DEPS}/uncialantiqua/UncialAntiqua-Regular.ttf)
+if(NOT EXISTS ${DEPS}/stb/stb_truetype.h OR NOT EXISTS ${FONT})
+    message(FATAL_ERROR "Run tools/get_deps.py first (stb_truetype and the Uncial Antiqua font)")
+endif()
+
+# The font as a C array, so the binary is one file.
+set(FONT_C ${CMAKE_CURRENT_BINARY_DIR}/LauncherFont.c)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${FONT})
+if(NOT EXISTS ${FONT_C} OR ${FONT} IS_NEWER_THAN ${FONT_C})
+    file(READ ${FONT} HEX HEX)
+    string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," HEX "${HEX}")
+    file(WRITE ${FONT_C} "/* Uncial Antiqua (SIL OFL 1.1), from tools/get_deps.py */\n"
+         "const unsigned char kLauncherFont[] = {${HEX}};\n"
+         "const unsigned int kLauncherFontSize = sizeof(kLauncherFont);\n")
+endif()
+
+add_executable(ViblivionEverywhere src/Launcher.cpp src/GogInstall.cpp src/Net.cpp ${FONT_C})
+set_target_properties(ViblivionEverywhere PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+target_include_directories(ViblivionEverywhere PRIVATE ${DEPS}/stb)
+
+if(VE_STATIC_SDL)
+    find_package(SDL2 CONFIG REQUIRED PATHS ${CMAKE_CURRENT_SOURCE_DIR}/build/sdl2 NO_DEFAULT_PATH)
+    target_link_libraries(ViblivionEverywhere PRIVATE SDL2::SDL2-static)
+    if(NOT APPLE)   # nothing beyond glibc on players' PCs
+        target_link_options(ViblivionEverywhere PRIVATE -static-libstdc++ -static-libgcc -Wl,-z,noexecstack)
+    endif()
+else()
+    find_package(SDL2 REQUIRED)
+    if(TARGET SDL2::SDL2)
+        target_link_libraries(ViblivionEverywhere PRIVATE SDL2::SDL2)
+    else()
+        target_include_directories(ViblivionEverywhere SYSTEM PRIVATE ${SDL2_INCLUDE_DIRS})
+        target_link_libraries(ViblivionEverywhere PRIVATE ${SDL2_LIBRARIES})
+    endif()
+endif()
+find_package(Threads REQUIRED)
+target_link_libraries(ViblivionEverywhere PRIVATE Threads::Threads)

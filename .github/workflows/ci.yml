@@ -1,0 +1,47 @@
+# Builds the launcher against the system's SDL2 on Ubuntu 22.04 and macOS 15 and runs tests/launcher_test.py:
+# Install from GOG against a stand-in innoextract, the update and Install to Switch against stand-in releases, the
+# window drawn offscreen, packaging, and the real innoextract from apt and Homebrew.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            deps: >-
+              sudo apt-get update &&
+              sudo apt-get install -y --no-install-recommends clang cmake ninja-build libsdl2-dev innoextract
+            cmake: -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+          - os: macos-15
+            deps: brew install ninja sdl2 innoextract
+            cmake: -DCMAKE_OSX_DEPLOYMENT_TARGET=13.3
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      HOMEBREW_NO_INSTALL_CLEANUP: 1
+      HOMEBREW_NO_AUTO_UPDATE: 1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: ${{ matrix.deps }}
+      - run: python3 -I tools/get_deps.py
+      - name: Build
+        run: |
+          cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo ${{ matrix.cmake }}
+          ninja -C build
+      - run: python3 -I -W error::ResourceWarning tests/launcher_test.py -v
+        env:
+          GOG_TEST_REAL_INNOEXTRACT: 1
