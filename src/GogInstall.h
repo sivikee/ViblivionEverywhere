@@ -1,9 +1,10 @@
 // Installing the game from GOG's offline Oblivion installer (setup_*.exe and its setup_*-N.bin parts) with
-// innoextract, for Linux and macOS, where the installer won't run. No SDL here: Launcher.cpp draws it, and
+// innoextract on Linux and macOS, where the installer won't run, and with the installer itself on Windows. No SDL here: Launcher.cpp draws it, and
 // ViblivionEverywhere --install runs it from a terminal.
 #pragma once
 
 #include <atomic>
+#include <cstdint>
 #include <functional>
 #include <mutex>
 #include <stdexcept>
@@ -43,20 +44,21 @@ namespace gog
         std::string Stage();
         std::vector<std::string> TakeLog();   // lines since the last call
         void Cancel();
-        void SetChild(int aiPid) { iChild = aiPid; }
+        void SetChild(intptr_t aiChild) { iChild = aiChild; }   // a pid, or a process HANDLE on Windows
 
     private:
         std::mutex kLock;
         std::string kStage;
         std::vector<std::string> kLines;
-        std::atomic<int> iChild{0};
+        std::atomic<intptr_t> iChild{0};
     };
 
     // innoextract on PATH or where Homebrew and pip put it; throws Failure with how to install it.
     std::string FindInnoextract();
 
     // Unpacks installer's game into akDest (kept files there unless abForce), with GOG's Oblivion.ini and
-    // Plugins.txt where the port reads them. Throws Failure; "Cancelled" after Job::Cancel.
+    // Plugins.txt where the port reads them. Throws Failure; "Cancelled" after Job::Cancel. On Windows it runs GOG's
+    // own installer (silently, into akDest), which puts those two files where the Windows build reads them.
     void Install(const std::string& akInstaller, const std::string& akDest, bool abForce, Job& akJob);
 
     // Tests every file in the installer against its checksum without writing any; returns a summary.
@@ -81,6 +83,8 @@ namespace gog
     void MoveInto(const std::string& akSrc, const std::string& akDst);
     // Where the port keeps the ini, Plugins.txt and saves for the game in akGame.
     std::string UserFolder(const std::string& akGame);
+    // The game's Plugins.txt (its load order), where the port reads it; empty when there is none.
+    std::string PluginsFile(const std::string& akGame);
     std::string Gb(unsigned long long uiBytes);
     unsigned long long FolderSize(const std::string& akDir);
 

@@ -6,10 +6,16 @@
 #   python3 -I tests/launcher_test.py [-v]      LAUNCHER=path/to/ViblivionEverywhere (default build/)
 #
 # With GOG_TEST_REAL_INNOEXTRACT=1 it also checks that the innoextract on PATH is 1.8 or newer.
-import io, json, os, platform, re, shutil, struct, subprocess, sys, tarfile, tempfile, unittest, zipfile
+import io, json, os, pathlib, platform, re, shutil, struct, subprocess, sys, tarfile, tempfile, unittest, zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-LAUNCHER = os.path.abspath(os.environ.get('LAUNCHER') or os.path.join(ROOT, 'build', 'ViblivionEverywhere'))
+WINDOWS = sys.platform == 'win32'
+EXE = 'ViblivionEverywhere.exe' if WINDOWS else 'ViblivionEverywhere'
+GAME_BINARY = 'Oblivion64.exe' if WINDOWS else 'Oblivion64'
+# The stand-in innoextract is a Python script with a #! line: not something Windows runs (and Windows installs from GOG
+# with GOG's own installer).
+POSIX_ONLY = unittest.skipIf(WINDOWS, 'innoextract stand-in and GOG install through innoextract: Linux and macOS')
+LAUNCHER = os.path.abspath(os.environ.get('LAUNCHER') or os.path.join(ROOT, 'build', EXE))
 NAME = 'setup_the_elder_scrolls_iv_oblivion_goty_deluxe_1.2.0416_gog_v4_(95015)'
 REQUIRED = ('Oblivion.esm', 'Oblivion - Meshes.bsa', 'Oblivion - Textures - Compressed.bsa', 'Oblivion - Sounds.bsa',
             'Oblivion - Voices1.bsa', 'Oblivion - Misc.bsa', 'DLCShiveringIsles.esp', 'Knights.esp')
@@ -110,6 +116,7 @@ class Parts(Base):
         write(other, 'x')
         self.assertIn('not an installer', self.run_launcher('--parts', other).stderr)
 
+    @POSIX_ONLY
     @unittest.skipIf(any(os.access(os.path.join(d, 'innoextract'), os.X_OK)
                          for d in ('/opt/homebrew/bin', '/usr/local/bin')), 'a real innoextract is installed')
     def test_no_innoextract(self):
@@ -120,6 +127,7 @@ class Parts(Base):
         self.assertIn('innoextract was not found', r.stderr)
 
 
+@POSIX_ONLY
 class Install(Base):
     def test_installs_the_game(self):
         r = self.install()
@@ -230,7 +238,7 @@ class Window(Base):
     def render(self, folder, size=(640, 480)):
         shutil.copy2(LAUNCHER, folder)
         out = os.path.join(folder, 'out.bmp')
-        r = subprocess.run([os.path.join(folder, 'ViblivionEverywhere'), '--render', out], capture_output=True, text=True,
+        r = subprocess.run([os.path.join(folder, EXE), '--render', out], capture_output=True, text=True,
                            env=dict(self.env, SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy'), timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr)
         data = read(out, 'rb')
@@ -269,6 +277,8 @@ class Window(Base):
 
 def this_platform():
     m = platform.machine().lower()
+    if WINDOWS:
+        return 'windows-x64.zip' if m in ('amd64', 'x86_64') else None
     if sys.platform == 'darwin':
         return 'macos-arm64.zip' if m in ('arm64', 'aarch64') else None
     return {'x86_64': 'linux-x86_64.tar.gz', 'amd64': 'linux-x86_64.tar.gz',
@@ -297,10 +307,14 @@ def publish(folder, tag, assets):
     entries = []
     for name, path in assets.items():
         entries.append({'name': name, 'uploader': {'login': 'x'}, 'size': os.path.getsize(path),
-                        'browser_download_url': 'file://' + path})
+                        'browser_download_url': file_url(path)})
     answer = os.path.join(folder, 'latest.json')
     write(answer, json.dumps({'tag_name': tag, 'assets': entries}, indent=2))
-    return 'file://' + answer
+    return file_url(answer)
+
+
+def file_url(path):
+    return pathlib.Path(path).absolute().as_uri()
 
 
 @unittest.skipUnless(shutil.which('curl'), 'needs curl')
@@ -317,7 +331,7 @@ class Releases(Base):
         if suffix:
             name = f'viblivion-{tag}-{suffix}'
             make_archive(os.path.join(self.rel, tag, name), {
-                'Oblivion64': (game_text.encode(), 0o755), 'libvulkan.1.dylib': (b'lib', 0o644),
+                GAME_BINARY: (game_text.encode(), 0o755), 'libvulkan.1.dylib': (b'lib', 0o644),
                 'viblivion-licenses/LICENSE.txt': (b'l', 0o644)})
             assets[name] = os.path.join(self.rel, tag, name)
         name = f'viblivion-{tag}-switch.zip'
@@ -336,8 +350,8 @@ class Update(Releases):
         r = self.run_launcher('--update', '--game', self.game)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn('(downloaded)', r.stdout)
-        self.assertEqual(read(os.path.join(self.game, 'Oblivion64')), 'game')
-        self.assertTrue(os.access(os.path.join(self.game, 'Oblivion64'), os.X_OK))
+        self.assertEqual(read(os.path.join(self.game, GAME_BINARY)), 'game')
+        self.assertTrue(os.access(os.path.join(self.game, GAME_BINARY), os.X_OK))
         self.assertEqual(read(os.path.join(self.game, '.viblivion-version')).strip(), 'v1.0.0')
         self.assertEqual([f for f in os.listdir(self.game) if f.startswith('.viblivion-update-')], [])
         # The same release again: nothing downloaded (its archive is gone, so a download would fail).
@@ -355,16 +369,16 @@ class Update(Releases):
         self.release('v1.1.0', game_text='newer')
         r = self.run_launcher('--update', '--game', self.game)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(read(os.path.join(self.game, 'Oblivion64')), 'newer')
+        self.assertEqual(read(os.path.join(self.game, GAME_BINARY)), 'newer')
         self.assertEqual(read(os.path.join(self.game, 'Data', 'Oblivion.esm')), 'esm')
         self.assertEqual(read(os.path.join(self.game, '.viblivion-version')).strip(), 'v1.1.0')
 
     def test_offline(self):
-        self.env['VIBLIVION_RELEASES_URL'] = 'file://' + os.path.join(self.tmp, 'nothing.json')
+        self.env['VIBLIVION_RELEASES_URL'] = file_url(os.path.join(self.tmp, 'nothing.json'))
         r = self.run_launcher('--update', '--game', self.game)
         self.assertEqual(r.returncode, 1)
         self.assertIn('Download failed', r.stderr)
-        self.assertNotIn('Oblivion64', os.listdir(self.game))
+        self.assertNotIn(GAME_BINARY, os.listdir(self.game))
 
 
 class Switch(Releases):
@@ -374,6 +388,9 @@ class Switch(Releases):
                           ('Local/Oblivion/Plugins.txt', 'Oblivion.esm\nKnights.esp\n'),
                           ('Oblivion_default.ini', '[General]\n')):
             write(os.path.join(self.game, rel), data)
+        if WINDOWS:   # the Windows build reads the original game's place, %LOCALAPPDATA%\Oblivion
+            self.env['LOCALAPPDATA'] = os.path.join(self.tmp, 'localappdata')
+            write(os.path.join(self.env['LOCALAPPDATA'], 'Oblivion', 'Plugins.txt'), 'Oblivion.esm\nKnights.esp\n')
         self.card = os.path.join(self.tmp, 'card')
         os.makedirs(os.path.join(self.card, 'Nintendo'))
         self.home = os.path.join(self.card, 'switch', 'oblivion')
@@ -409,7 +426,7 @@ class Switch(Releases):
         self.assertEqual(read(os.path.join(self.home, 'Oblivion.nro')), 'newer')
 
     def test_offline_still_copies_the_game(self):
-        self.env['VIBLIVION_RELEASES_URL'] = 'file://' + os.path.join(self.tmp, 'nothing.json')
+        self.env['VIBLIVION_RELEASES_URL'] = file_url(os.path.join(self.tmp, 'nothing.json'))
         r = self.to_switch()
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("Couldn't download viblivion for Switch", r.stderr)
@@ -427,7 +444,7 @@ class Package(unittest.TestCase):
     def check(self, plat):
         tmp = tempfile.mkdtemp(prefix='ve-pkg-')
         try:
-            fake = os.path.join(tmp, 'ViblivionEverywhere')
+            fake = os.path.join(tmp, 'ViblivionEverywhere.exe' if plat.startswith('windows') else 'ViblivionEverywhere')
             write(fake, '#!/bin/sh\n')
             os.chmod(fake, 0o755)
             env = dict(os.environ)
@@ -441,7 +458,8 @@ class Package(unittest.TestCase):
             if out.endswith('.zip'):
                 with zipfile.ZipFile(out) as z:
                     names = z.namelist()
-                    mode = z.getinfo('ViblivionEverywhere').external_attr >> 16
+                    exe = 'ViblivionEverywhere.exe' if plat.startswith('windows') else 'ViblivionEverywhere'
+                    mode = z.getinfo(exe).external_attr >> 16
                     readme = z.read('README.txt').decode()
             else:
                 with tarfile.open(out) as t:
@@ -462,10 +480,15 @@ class Package(unittest.TestCase):
     def test_linux(self):
         self.check('linux-x86_64')
 
+    @unittest.skipIf(WINDOWS, 'the codesign stand-in is a shell script')
     def test_macos(self):
         self.check('macos-arm64')
 
+    def test_windows(self):
+        self.check('windows-x64')
 
+
+@POSIX_ONLY
 @unittest.skipUnless(os.environ.get('GOG_TEST_REAL_INNOEXTRACT'), 'set GOG_TEST_REAL_INNOEXTRACT=1')
 class RealInnoextract(unittest.TestCase):
     def test_new_enough(self):

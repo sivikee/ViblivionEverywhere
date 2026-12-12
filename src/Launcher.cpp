@@ -1,5 +1,5 @@
 // ViblivionEverywhere: a launcher for viblivion (https://github.com/new-coke/viblivion, built on SurDno's
-// tes4decomp-public) on Linux and macOS, in the style of the original game's launcher.
+// tes4decomp-public) on Windows, Linux and macOS, in the style of the original game's launcher.
 //
 //   ViblivionEverywhere [setup_*.exe]          the launcher; given an installer (or one dropped on the window), it
 //                                              starts installing it
@@ -34,8 +34,16 @@
 #include <thread>
 #include <vector>
 
+#ifdef _WIN32
+#define NOMINMAX
+#define WIN32_LEAN_AND_MEAN
+#include <SDL_syswm.h>
+#include <shobjidl.h>
+#include <windows.h>
+#else
 #include <sys/stat.h>
 #include <unistd.h>
+#endif
 
 #define STB_TRUETYPE_IMPLEMENTATION
 #define STBTT_STATIC
@@ -70,15 +78,68 @@ std::string GameDir()
     char* p = SDL_GetBasePath();
     std::string k = p ? p : "./";
     SDL_free(p);
-    while (k.size() > 1 && k.back() == '/')
+    while (k.size() > 1 && (k.back() == '/' || k.back() == '\\'))
         k.pop_back();
     return k;
 }
 
+bool g_bMute = false;   // no music (--render)
+
+#ifdef _WIN32
+std::string Narrow(const wchar_t* apText)
+{
+    int n = WideCharToMultiByte(CP_UTF8, 0, apText, -1, nullptr, 0, nullptr, nullptr);
+    std::string k(n > 0 ? n - 1 : 0, '\0');
+    if (n > 1)
+        WideCharToMultiByte(CP_UTF8, 0, apText, -1, &k[0], n, nullptr, nullptr);
+    return k;
+}
+
+// Windows' own file or folder picker; empty when cancelled.
+std::string WinPick(bool abFolder, const wchar_t* apTitle, HWND ahOwner)
+{
+    std::string kOut;
+    HRESULT hInit = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    IFileOpenDialog* pDialog = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&pDialog))))
+    {
+        DWORD uiOptions = 0;
+        pDialog->GetOptions(&uiOptions);
+        pDialog->SetOptions(uiOptions | FOS_FORCEFILESYSTEM | (abFolder ? FOS_PICKFOLDERS : FOS_FILEMUSTEXIST));
+        pDialog->SetTitle(apTitle);
+        if (!abFolder)
+        {
+            const COMDLG_FILTERSPEC kTypes[] = {{L"GOG installer (setup_*.exe)", L"*.exe"}, {L"All files", L"*.*"}};
+            pDialog->SetFileTypes(2, kTypes);
+        }
+        IShellItem* pItem = nullptr;
+        PWSTR pPath = nullptr;
+        if (SUCCEEDED(pDialog->Show(ahOwner)) && SUCCEEDED(pDialog->GetResult(&pItem)) &&
+            SUCCEEDED(pItem->GetDisplayName(SIGDN_FILESYSPATH, &pPath)))
+        {
+            kOut = Narrow(pPath);
+            CoTaskMemFree(pPath);
+        }
+        if (pItem)
+            pItem->Release();
+        pDialog->Release();
+    }
+    if (SUCCEEDED(hInit))
+        CoUninitialize();
+    return kOut;
+}
+#endif
+
 std::string GameBinary(const std::string& akDir)
 {
+#ifdef _WIN32
+    std::string k = akDir + "\\Oblivion64.exe";
+    std::error_code ec;
+    return std::filesystem::is_regular_file(std::filesystem::u8path(k), ec) ? k : std::string();
+#else
     std::string k = akDir + "/Oblivion64";
     return access(k.c_str(), X_OK) == 0 ? k : std::string();
+#endif
 }
 
 // --- OblivionLauncher.exe's bitmaps --------------------------------------------------------------------------
@@ -514,6 +575,15 @@ public:
     // A job whose progress the window shows; a quick update check runs behind the menu instead.
     bool Busy() const { return eState == State::Working && (eJob != Job::Update || kJob.bLong || bUpdateShown); }
     bool Checking() const { return eState == State::Working && !Busy(); }
+    // On Windows GOG's installer runs as administrator, out of the launcher's reach: its own window has Cancel.
+    bool CanCancel() const
+    {
+#ifdef _WIN32
+        if (eJob == Job::Gog)
+            return false;
+#endif
+        return !kJob.bCancel;
+    }
 
     void Layout()
     {
@@ -526,7 +596,7 @@ public:
         if (Dialog())
         {
             if (Busy())
-                kButtons.push_back({Action::Cancel, "Cancel", nullptr, {150, 142, 160, 40}, !kJob.bCancel});
+                kButtons.push_back({Action::Cancel, "Cancel", nullptr, {150, 142, 160, 40}, CanCancel()});
             else
             {
                 kButtons.push_back({Action::Install, "Install from GOG", nullptr, {20, 118, 250, 40}, bFree});
@@ -534,7 +604,7 @@ public:
             }
         }
         else if (Busy())
-            kButtons.push_back({Action::Cancel, "Cancel", nullptr, {kColumnX, kRowY[2] + 40, 250, 40}, !kJob.bCancel});
+            kButtons.push_back({Action::Cancel, "Cancel", nullptr, {kColumnX, kRowY[2] + 40, 250, 40}, CanCancel()});
         else
         {
             bool bGame = gog::IsGameFolder(kGame);
@@ -781,7 +851,7 @@ private:
 
     void StartMusic(const std::string& akDir)
     {
-        if (uiAudio || getenv("VIBLIVION_LAUNCHER_MUTE"))
+        if (uiAudio || g_bMute || getenv("VIBLIVION_LAUNCHER_MUTE"))
             return;
         std::string kWav = gog::Child(akDir, "LauncherMusic.wav");
         SDL_AudioSpec kSpec;
@@ -1134,9 +1204,21 @@ private:
         StartJob(Job::Switch, [this, akCard] { kWarning = ve::InstallToSwitch(kGame, akCard, kJob); });
     }
 
+#ifdef _WIN32
+    HWND Hwnd()
+    {
+        SDL_SysWMinfo kInfo;
+        SDL_VERSION(&kInfo.version);
+        return pWindow && SDL_GetWindowWMInfo(pWindow, &kInfo) ? kInfo.info.win.window : nullptr;
+    }
+#endif
+
     // The Switch's SD card, through the system's folder picker.
     std::string PickCard()
     {
+#ifdef _WIN32
+        return WinPick(true, L"Pick the Switch SD card", Hwnd());
+#else
         std::string kCmd;
 #ifdef __APPLE__
         kCmd = "osascript -e 'activate' -e 'POSIX path of (choose folder with prompt \"Pick the Switch SD card\" "
@@ -1171,6 +1253,7 @@ private:
         while (!kOut.empty() && (kOut.back() == '\n' || kOut.back() == '\r' || kOut.back() == '/'))
             kOut.pop_back();
         return kOut;
+#endif
     }
 
     void BeginInstall(const std::string& akInstaller)
@@ -1178,7 +1261,9 @@ private:
         try
         {
             gog::FindParts(akInstaller);
+#ifndef _WIN32   // Windows runs GOG's own installer
             gog::FindInnoextract();
+#endif
         }
         catch (const gog::Failure& e)
         {
@@ -1205,9 +1290,14 @@ private:
         kJob.SetStage("Opening the installer...");
         kNote.clear();
         kError.clear();
+#ifdef _WIN32
+        bool bNeedArt = false;   // the art comes with the game, which GOG's installer puts in
+#else
         bool bNeedArt = !kArt.count(kBackground);
+#endif
         if (bNeedArt)
         {
+#ifndef _WIN32
             const char* pTmp = getenv("TMPDIR");
             std::string kTemplate = std::string(pTmp && *pTmp ? pTmp : "/tmp") + "/viblivion-launcher-XXXXXX";
             std::vector<char> ac(kTemplate.begin(), kTemplate.end());
@@ -1216,6 +1306,7 @@ private:
                 kTemp = t;
             else
                 bNeedArt = false;
+#endif
         }
         eState = State::Working;
         Layout();
@@ -1257,6 +1348,9 @@ private:
     // The system's file picker: AppleScript on macOS, zenity or kdialog elsewhere.
     std::string PickInstaller()
     {
+#ifdef _WIN32
+        return WinPick(false, L"Pick the GOG Oblivion installer (setup_*.exe); its .bin parts must be beside it", Hwnd());
+#else
         std::string kStart = std::string(getenv("HOME") ? getenv("HOME") : "") + "/Downloads";
         std::string kCmd;
 #ifdef __APPLE__
@@ -1290,26 +1384,42 @@ private:
         while (!kOut.empty() && (kOut.back() == '\n' || kOut.back() == '\r'))
             kOut.pop_back();
         return kOut;
+#endif
     }
 };
 
 // Starts Oblivion64 in its folder, detached from the launcher.
 void LaunchGame(const std::string& akExe)
 {
+    std::string kDir = akExe.substr(0, akExe.find_last_of("/\\"));
+#ifdef _WIN32
+    std::string kCmd = "\"" + akExe + "\"";
+    std::vector<char> ac(kCmd.begin(), kCmd.end());
+    ac.push_back(0);
+    STARTUPINFOA kSi = {};
+    kSi.cb = sizeof(kSi);
+    PROCESS_INFORMATION kPi = {};
+    if (CreateProcessA(akExe.c_str(), ac.data(), nullptr, nullptr, FALSE, 0, nullptr, kDir.c_str(), &kSi, &kPi))
+    {
+        CloseHandle(kPi.hThread);
+        CloseHandle(kPi.hProcess);
+    }
+#else
     pid_t pid = fork();
     if (pid == 0)
     {
         setsid();
-        std::string kDir = akExe.substr(0, akExe.find_last_of('/'));
         if (chdir(kDir.c_str()) == 0)
             execl(akExe.c_str(), akExe.c_str(), (char*)nullptr);
         _exit(127);
     }
+#endif
 }
 
 int RunWindow(const std::string& akInstaller)
 {
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "best");
+    SDL_SetHint("SDL_WINDOWS_DPI_SCALING", "1");   // Windows: 640x480 in points, drawn sharp at the display's scale
     SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1");
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER) != 0)
     {
@@ -1381,7 +1491,7 @@ int Render(const std::string& akOut)
     int w = kWidth, h = kHeight;
     {
         Launcher kLauncher(r, 1.f);
-        setenv("VIBLIVION_LAUNCHER_MUTE", "1", 0);
+        g_bMute = true;
         kLauncher.Start(false);
         kLauncher.Draw();
         w = kLauncher.Width();

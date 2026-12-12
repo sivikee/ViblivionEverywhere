@@ -13,9 +13,10 @@
 #include <thread>
 #include <vector>
 
-#include <fcntl.h>
+#ifndef _WIN32
 #include <sys/stat.h>
 #include <unistd.h>
+#endif
 
 namespace fs = std::filesystem;
 using gog::Failure;
@@ -26,6 +27,11 @@ namespace
 {
     const char kReleases[] = "https://api.github.com/repos/new-coke/viblivion/releases/latest";
     const char kVersionFile[] = ".viblivion-version";
+#ifdef _WIN32
+    const char kGameBinary[] = "Oblivion64.exe";
+#else
+    const char kGameBinary[] = "Oblivion64";
+#endif
 
     struct Release
     {
@@ -42,8 +48,13 @@ namespace
 
     std::string TempDir()
     {
+#ifdef _WIN32
+        const char* p = getenv("TEMP");
+        std::string k = p && *p ? p : ".";
+#else
         const char* p = getenv("TMPDIR");
         std::string k = p && *p ? p : "/tmp";
+#endif
         while (k.size() > 1 && k.back() == '/')
             k.pop_back();
         return k;
@@ -51,7 +62,7 @@ namespace
 
     std::string ReadFile(const std::string& akPath)
     {
-        std::ifstream f(akPath, std::ios::binary);
+        std::ifstream f(fs::u8path(akPath), std::ios::binary);
         std::stringstream s;
         s << f.rdbuf();
         return s.str();
@@ -140,8 +151,10 @@ namespace
         std::thread kWatch([&] {
             while (!bDone)
             {
-                struct stat st;
-                unsigned long long n = stat(akOut.c_str(), &st) == 0 ? (unsigned long long)st.st_size : 0;
+                std::error_code ec;
+                unsigned long long n = fs::file_size(fs::u8path(akOut), ec);
+                if (ec)
+                    n = 0;
                 akJob.fProgress = r.uiSize ? std::min(1.f, (float)((double)n / r.uiSize)) : -1.f;
                 akJob.SetStage("Downloading " + akWhat + " " + r.kTag + "... " + Mb(n) +
                                (r.uiSize ? " of " + Mb(r.uiSize) : std::string()));
@@ -168,7 +181,13 @@ namespace
     {
         std::vector<std::string> kArgs;
         bool bZip = akArchive.size() > 4 && akArchive.compare(akArchive.size() - 4, 4, ".zip") == 0;
+#ifdef _WIN32
+        kArgs = {gog::FindTool("tar"), "-xf", akArchive, "-C", akDir};   // Windows' bsdtar opens zips too
+        bZip = false;
+        if (false)
+#else
         if (!bZip)
+#endif
             kArgs = {gog::FindTool("tar"), "-xzf", akArchive, "-C", akDir};
         else if (std::string u = gog::FindTool("unzip"); !u.empty())
             kArgs = {u, "-q", "-o", akArchive, "-d", akDir};
@@ -187,69 +206,57 @@ namespace
 
     void WriteVersion(const std::string& akDir, const std::string& akTag)
     {
-        std::ofstream(akDir + "/" + kVersionFile) << akTag << "\n";
+        std::ofstream(fs::u8path(akDir + "/" + kVersionFile)) << akTag << "\n";
     }
 
     // Copies a file through akDst + ".part", so a stopped copy never leaves a short file under the real name.
     void CopyFile(const std::string& akSrc, const std::string& akDst, gog::Job& akJob,
                   const std::function<void(unsigned long long)>& akBytes)
     {
-        std::string kPart = akDst + ".part";
-        int in = open(akSrc.c_str(), O_RDONLY);
-        if (in < 0)
-            throw Failure("Can't read " + akSrc + ": " + strerror(errno));
-        int out = open(kPart.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
-        if (out < 0)
+        fs::path kPart = fs::u8path(akDst + ".part");
+        std::error_code ec;
         {
-            close(in);
-            throw Failure("Can't write " + kPart + ": " + strerror(errno));
-        }
-        std::vector<char> kBuf(4 << 20);
-        std::string kError;
-        for (;;)
-        {
-            if (akJob.bCancel)
+            std::ifstream in(fs::u8path(akSrc), std::ios::binary);
+            if (!in)
+                throw Failure("Can't read " + akSrc);
+            std::ofstream out(kPart, std::ios::binary | std::ios::trunc);
+            if (!out)
+                throw Failure("Can't write " + kPart.u8string());
+            std::vector<char> kBuf(4 << 20);
+            std::string kError;
+            while (in)
             {
-                kError = "Cancelled";
-                break;
-            }
-            ssize_t n = read(in, kBuf.data(), kBuf.size());
-            if (n < 0 && errno == EINTR)
-                continue;
-            if (n < 0)
-            {
-                kError = "Can't read " + akSrc + ": " + strerror(errno);
-                break;
-            }
-            if (n == 0)
-                break;
-            for (ssize_t w = 0; w < n;)
-            {
-                ssize_t m = write(out, kBuf.data() + w, n - w);
-                if (m < 0 && errno == EINTR)
-                    continue;
-                if (m < 0)
+                if (akJob.bCancel)
                 {
-                    kError = "Can't write " + akDst + ": " + strerror(errno);
+                    kError = "Cancelled";
                     break;
                 }
-                w += m;
+                in.read(kBuf.data(), (std::streamsize)kBuf.size());
+                std::streamsize n = in.gcount();
+                if (n <= 0)
+                    break;
+                if (!out.write(kBuf.data(), n))
+                {
+                    kError = "Can't write " + akDst + " (is the card full?)";
+                    break;
+                }
+                if (akBytes)
+                    akBytes((unsigned long long)n);
             }
+            if (kError.empty() && in.bad())
+                kError = "Can't read " + akSrc;
+            out.close();
+            if (kError.empty() && !out)
+                kError = "Can't write " + akDst + " (is the card full?)";
             if (!kError.empty())
-                break;
-            if (akBytes)
-                akBytes((unsigned long long)n);
+            {
+                out.close();
+                fs::remove(kPart, ec);
+                throw Failure(kError);
+            }
         }
-        close(in);
-        if (close(out) != 0 && kError.empty())
-            kError = "Can't write " + akDst + ": " + strerror(errno);
-        std::error_code ec;
-        if (!kError.empty())
-        {
-            fs::remove(kPart, ec);
-            throw Failure(kError);
-        }
-        fs::rename(kPart, akDst, ec);
+        fs::remove(fs::u8path(akDst), ec);   // Windows won't rename over a file
+        fs::rename(kPart, fs::u8path(akDst), ec);
         if (ec)
             throw Failure("Can't write " + akDst + ": " + ec.message());
     }
@@ -259,9 +266,10 @@ namespace
     {
         std::vector<std::pair<fs::path, unsigned long long>> k;
         std::error_code ec;
-        for (fs::recursive_directory_iterator it(akDir, ec), end; !ec && it != end; it.increment(ec))
+        fs::path kDir = fs::u8path(akDir);
+        for (fs::recursive_directory_iterator it(kDir, ec), end; !ec && it != end; it.increment(ec))
             if (it->is_regular_file(ec))
-                k.emplace_back(fs::relative(it->path(), akDir, ec), it->file_size(ec));
+                k.emplace_back(fs::relative(it->path(), kDir, ec), it->file_size(ec));
         std::sort(k.begin(), k.end());
         return k;
     }
@@ -269,7 +277,9 @@ namespace
 
 std::string Platform()
 {
-#if defined(__APPLE__) && defined(__aarch64__)
+#if defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))
+    return "windows-x64";
+#elif defined(__APPLE__) && defined(__aarch64__)
     return "macos-arm64";
 #elif defined(__linux__) && defined(__x86_64__)
     return "linux-x86_64";
@@ -293,11 +303,12 @@ std::string Update(const std::string& akGame, gog::Job& akJob, bool* apUpdated)
     *apUpdated = false;
     std::string kPlatform = Platform();
     if (kPlatform.empty())
-        throw Failure("viblivion has no build for this computer: it needs an Apple silicon Mac or 64-bit Linux.");
+        throw Failure("viblivion has no build for this computer: it needs 64-bit Windows or Linux, or an Apple silicon Mac.");
     akJob.fProgress = -1.f;
     akJob.SetStage("Checking for the latest viblivion...");
-    Release r = Latest("-" + kPlatform + (kPlatform.compare(0, 5, "macos") == 0 ? ".zip" : ".tar.gz"), akJob);
-    if (access((akGame + "/Oblivion64").c_str(), X_OK) == 0 && InstalledVersion(akGame) == r.kTag)
+    Release r = Latest("-" + kPlatform + (kPlatform.compare(0, 5, "linux") == 0 ? ".tar.gz" : ".zip"), akJob);
+    std::error_code ec;
+    if (fs::is_regular_file(fs::u8path(akGame + "/" + kGameBinary), ec) && InstalledVersion(akGame) == r.kTag)
         return r.kTag;
     akJob.Log("Downloading viblivion " + r.kTag + " (" + r.kName + ")");
     // Inside the game folder, so moving the files into place is a rename.
@@ -305,12 +316,14 @@ std::string Update(const std::string& akGame, gog::Job& akJob, bool* apUpdated)
     std::string kArchive = kWork.kPath + "/" + r.kName, kOpen = kWork.kPath + "/files";
     Download(r, "viblivion", kArchive, akJob);
     akJob.SetStage("Unpacking viblivion " + r.kTag + "...");
-    fs::create_directories(kOpen);
+    fs::create_directories(fs::u8path(kOpen));
     Extract(kArchive, kOpen, akJob);
-    if (gog::Child(kOpen, "Oblivion64").empty())
-        throw Failure("The viblivion download " + r.kName + " has no Oblivion64.");
+    if (gog::Child(kOpen, kGameBinary).empty())
+        throw Failure("The viblivion download " + r.kName + " has no " + kGameBinary + ".");
     gog::MoveInto(kOpen, akGame);
-    chmod((akGame + "/Oblivion64").c_str(), 0755);
+#ifndef _WIN32
+    chmod((akGame + "/" + kGameBinary).c_str(), 0755);
+#endif
     WriteVersion(akGame, r.kTag);
     akJob.fProgress = 1.f;
     akJob.Log("viblivion " + r.kTag + " is in " + akGame);
@@ -328,12 +341,14 @@ std::string InstallToSwitch(const std::string& akGame, const std::string& akCard
     if (!gog::IsGameFolder(akGame))
         throw Failure("There's no game in " + akGame + " to copy: install it first.");
     std::error_code ec;
-    fs::path kCard = fs::absolute(akCard, ec);
+    fs::path kCard = fs::absolute(fs::u8path(akCard), ec);
     if (!fs::is_directory(kCard, ec))
-        throw Failure(kCard.string() + " isn't a folder.");
+        throw Failure(kCard.u8string() + " isn't a folder.");
+#ifndef _WIN32
     if (access(kCard.c_str(), W_OK) != 0)
         throw Failure("Can't write to " + kCard.string() + ": " + strerror(errno));
-    std::string kSwitch = gog::Child(kCard.string(), "switch");
+#endif
+    std::string kSwitch = gog::Child(kCard.u8string(), "switch");
     fs::path kHome = (kSwitch.empty() ? kCard / "switch" : fs::path(kSwitch)) / "oblivion";
     if (std::string k = gog::Child(kHome.parent_path().string(), "oblivion"); !k.empty())
         kHome = k;
@@ -357,7 +372,7 @@ std::string InstallToSwitch(const std::string& akGame, const std::string& akCard
             std::string kArchive = kWork.kPath + "/" + r.kName, kOpen = kWork.kPath + "/files";
             Download(r, "viblivion for Switch", kArchive, akJob);
             akJob.SetStage("Unpacking viblivion for Switch " + r.kTag + "...");
-            fs::create_directories(kOpen);
+            fs::create_directories(fs::u8path(kOpen));
             Extract(kArchive, kOpen, akJob);
             std::string kFrom = gog::Child(gog::Child(kOpen, "switch"), "oblivion");
             if (kFrom.empty() || gog::Child(kFrom, "Oblivion.nro").empty())
@@ -422,7 +437,7 @@ std::string InstallToSwitch(const std::string& akGame, const std::string& akCard
     }
 
     // 3. The load order (turns the DLCs on) and the default ini the Switch build starts its own from.
-    std::string kPlugins = gog::Child(gog::Child(gog::Child(gog::UserFolder(akGame), "Local"), "Oblivion"), "Plugins.txt");
+    std::string kPlugins = gog::PluginsFile(akGame);
     if (!kPlugins.empty() && gog::Child(kHome.string(), "Plugins.txt").empty())
         CopyFile(kPlugins, (kHome / "Plugins.txt").string(), akJob, nullptr);
     std::string kDefault = gog::Child(akGame, "Oblivion_default.ini");
@@ -430,7 +445,9 @@ std::string InstallToSwitch(const std::string& akGame, const std::string& akCard
         CopyFile(kDefault, (kHome / "Oblivion_default.ini").string(), akJob, nullptr);
 
     akJob.SetStage("Finishing writing to the card...");
-    sync();
+#ifndef _WIN32
+    sync();   // on Windows, ejecting the card finishes the writing
+#endif
     akJob.fProgress = 1.f;
     akJob.Log("Copied " + std::to_string(kCopy.size()) + " Data files (" + gog::Gb(uiNeed) + ")" +
               (uiKept ? ", kept " + std::to_string(uiKept) + " already on the card" : std::string()));

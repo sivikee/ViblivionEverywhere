@@ -1,6 +1,7 @@
-# Builds the launcher against the system's SDL2 on Ubuntu 22.04 and macOS 15 and runs tests/launcher_test.py:
-# Install from GOG against a stand-in innoextract, the update and Install to Switch against stand-in releases, the
-# window drawn offscreen, packaging, and the real innoextract from apt and Homebrew.
+# Builds the launcher on Ubuntu 22.04 and macOS 15 (against the system's SDL2) and Windows (Visual Studio, with SDL2
+# built in) and runs tests/launcher_test.py: Install from GOG against a stand-in innoextract (Linux, macOS), the update
+# and Install to Switch against stand-in releases, the window drawn offscreen, packaging, and the real innoextract from
+# apt and Homebrew.
 name: ci
 
 on:
@@ -20,15 +21,16 @@ jobs:
       matrix:
         include:
           - os: ubuntu-22.04
-            deps: >-
-              sudo apt-get update &&
-              sudo apt-get install -y --no-install-recommends clang cmake ninja-build libsdl2-dev innoextract
-            cmake: -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+            python: python3
           - os: macos-15
-            deps: brew install ninja sdl2 innoextract
-            cmake: -DCMAKE_OSX_DEPLOYMENT_TARGET=13.3
+            python: python3
+          - os: windows-2022
+            python: python
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
     env:
       HOMEBREW_NO_INSTALL_CLEANUP: 1
       HOMEBREW_NO_AUTO_UPDATE: 1
@@ -36,12 +38,32 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: ${{ matrix.deps }}
-      - run: python3 -I tools/get_deps.py
+      - name: Tools
+        run: |
+          case "$RUNNER_OS" in
+            Linux)
+              sudo apt-get update
+              sudo apt-get install -y --no-install-recommends clang cmake ninja-build libsdl2-dev innoextract ;;
+            macOS)
+              brew install ninja sdl2 innoextract ;;
+          esac
       - name: Build
         run: |
-          cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo ${{ matrix.cmake }}
-          ninja -C build
-      - run: python3 -I -W error::ResourceWarning tests/launcher_test.py -v
+          case "$RUNNER_OS" in
+            Linux)
+              ${{ matrix.python }} -I tools/get_deps.py
+              cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+              ninja -C build ;;
+            macOS)
+              ${{ matrix.python }} -I tools/get_deps.py
+              cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_OSX_DEPLOYMENT_TARGET=13.3
+              ninja -C build ;;
+            Windows)
+              ${{ matrix.python }} -I tools/get_deps.py --sdl
+              ${{ matrix.python }} -I tools/build_sdl.py
+              cmake -G "Visual Studio 17 2022" -A x64 -B build -DVE_STATIC_SDL=ON
+              cmake --build build --config RelWithDebInfo ;;
+          esac
+      - run: ${{ matrix.python }} -I -W error::ResourceWarning tests/launcher_test.py -v
         env:
           GOG_TEST_REAL_INNOEXTRACT: 1

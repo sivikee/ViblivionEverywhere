@@ -6,7 +6,6 @@
 #include <chrono>
 #include <functional>
 #include <cmath>
-#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -14,9 +13,19 @@
 #include <map>
 #include <thread>
 
+#include <random>
+
+#ifdef _WIN32
+#define NOMINMAX
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <shellapi.h>
+#else
+#include <csignal>
 #include <fcntl.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#endif
 
 namespace fs = std::filesystem;
 
@@ -45,8 +54,50 @@ namespace
 
     std::string Home()
     {
+#ifdef _WIN32
+        const char* h = getenv("USERPROFILE");
+#else
         const char* h = getenv("HOME");
+#endif
         return h ? h : "";
+    }
+
+#ifdef _WIN32
+    const char kPathSep = ';';
+#else
+    const char kPathSep = ':';
+#endif
+
+    // akDir/akName (akName.exe on Windows) when it is a program there.
+    std::string ProgramIn(const std::string& akDir, const std::string& akName)
+    {
+#ifdef _WIN32
+        std::error_code ec;
+        for (const std::string& n : {akName + ".exe", akName})
+            if (fs::is_regular_file(fs::u8path(akDir + "\\" + n), ec))
+                return akDir + "\\" + n;
+        return std::string();
+#else
+        std::string k = akDir + "/" + akName;
+        return access(k.c_str(), X_OK) == 0 ? k : std::string();
+#endif
+    }
+
+    std::string SearchPath(std::string akPath, const std::string& akName)
+    {
+        size_t i = 0;
+        while (i <= akPath.size())
+        {
+            size_t j = akPath.find(kPathSep, i);
+            if (j == std::string::npos)
+                j = akPath.size();
+            std::string kDir = akPath.substr(i, j - i);
+            if (!kDir.empty())
+                if (std::string k = ProgramIn(kDir, akName); !k.empty())
+                    return k;
+            i = j + 1;
+        }
+        return std::string();
     }
 
     std::string GbOf(unsigned long long n)
@@ -82,6 +133,89 @@ namespace
     }
 
     // Runs argv, handing each output line (stdout and stderr) to akLine; returns the exit status.
+    // Feeds akData's complete lines to akLine, keeping the rest in akBuf.
+    void Lines(std::string& akBuf, const char* apData, size_t aiSize, const std::function<void(const std::string&)>& akLine)
+    {
+        akBuf.append(apData, aiSize);
+        size_t i;
+        while ((i = akBuf.find('\n')) != std::string::npos)
+        {
+            std::string kLine = akBuf.substr(0, i);
+            akBuf.erase(0, i + 1);
+            if (!kLine.empty() && kLine.back() == '\r')
+                kLine.pop_back();
+            if (!kLine.empty())
+                akLine(kLine);
+        }
+    }
+
+#ifdef _WIN32
+    // One argument as CommandLineToArgvW reads it back.
+    std::string Quote(const std::string& s)
+    {
+        if (!s.empty() && s.find_first_of(" \t\"") == std::string::npos)
+            return s;
+        std::string r = "\"";
+        size_t uiSlashes = 0;
+        for (char c : s)
+        {
+            if (c == '\\')
+            {
+                ++uiSlashes;
+                continue;
+            }
+            r.append(c == '"' ? uiSlashes * 2 + 1 : uiSlashes, '\\');
+            r += c;
+            uiSlashes = 0;
+        }
+        r.append(uiSlashes * 2, '\\');
+        return r + "\"";
+    }
+
+    int Run(const std::vector<std::string>& akArgs, Job& akJob, const std::function<void(const std::string&)>& akLine)
+    {
+        SECURITY_ATTRIBUTES kSa = {sizeof(kSa), nullptr, TRUE};
+        HANDLE hRead = nullptr, hWrite = nullptr;
+        if (!CreatePipe(&hRead, &hWrite, &kSa, 0))
+            throw Failure("CreatePipe failed: error " + std::to_string(GetLastError()));
+        SetHandleInformation(hRead, HANDLE_FLAG_INHERIT, 0);
+        STARTUPINFOA kSi = {};
+        kSi.cb = sizeof(kSi);
+        kSi.dwFlags = STARTF_USESTDHANDLES;
+        kSi.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+        kSi.hStdOutput = kSi.hStdError = hWrite;
+        std::string kCmd;
+        for (const std::string& a : akArgs)
+            kCmd += (kCmd.empty() ? "" : " ") + Quote(a);
+        std::vector<char> kLine(kCmd.begin(), kCmd.end());
+        kLine.push_back(0);
+        PROCESS_INFORMATION kPi = {};
+        if (!CreateProcessA(nullptr, kLine.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &kSi, &kPi))
+        {
+            DWORD e = GetLastError();
+            CloseHandle(hRead);
+            CloseHandle(hWrite);
+            throw Failure("Can't run " + akArgs[0] + ": error " + std::to_string(e));
+        }
+        CloseHandle(hWrite);
+        CloseHandle(kPi.hThread);
+        akJob.SetChild((intptr_t)kPi.hProcess);
+        std::string kBuf;
+        char ac[4096];
+        DWORD n = 0;
+        while (ReadFile(hRead, ac, sizeof(ac), &n, nullptr) && n)
+            Lines(kBuf, ac, n, akLine);
+        if (!kBuf.empty())
+            akLine(kBuf);
+        WaitForSingleObject(kPi.hProcess, INFINITE);
+        DWORD uiCode = 1;
+        GetExitCodeProcess(kPi.hProcess, &uiCode);
+        akJob.SetChild(0);
+        CloseHandle(kPi.hProcess);
+        CloseHandle(hRead);
+        return (int)uiCode;
+    }
+#else
     int Run(const std::vector<std::string>& akArgs, Job& akJob, const std::function<void(const std::string&)>& akLine)
     {
         int aiPipe[2];
@@ -116,17 +250,7 @@ namespace
                     continue;
                 break;
             }
-            kBuf.append(ac, n);
-            size_t i;
-            while ((i = kBuf.find('\n')) != std::string::npos)
-            {
-                std::string kLine = kBuf.substr(0, i);
-                kBuf.erase(0, i + 1);
-                if (!kLine.empty() && kLine.back() == '\r')
-                    kLine.pop_back();
-                if (!kLine.empty())
-                    akLine(kLine);
-            }
+            Lines(kBuf, ac, (size_t)n, akLine);
         }
         if (!kBuf.empty())
             akLine(kBuf);
@@ -138,6 +262,7 @@ namespace
         akJob.SetChild(0);
         return WIFEXITED(iStatus) ? WEXITSTATUS(iStatus) : 128 + (WIFSIGNALED(iStatus) ? WTERMSIG(iStatus) : 0);
     }
+#endif
 
     // innoextract's file lines: ` - "Data/Oblivion.esm" [en-US] (1.2 MiB)`; --list adds the size.
     bool FileLine(const std::string& akLine, std::string& akName, unsigned long long* apSize)
@@ -365,36 +490,50 @@ namespace
 
 WorkFolder::WorkFolder(const std::string& akParent, const char* apPrefix)
 {
-    std::string kTemplate = akParent + "/" + apPrefix + "XXXXXX";
-    std::vector<char> ac(kTemplate.begin(), kTemplate.end());
-    ac.push_back(0);
-    if (!mkdtemp(ac.data()))
-        throw Failure("Can't write in " + akParent + ": " + strerror(errno));
-    kPath = ac.data();
+    std::random_device kRandom;
+    std::error_code ec;
+    for (int i = 0; i < 100; ++i)
+    {
+        char ac[16];
+        snprintf(ac, sizeof(ac), "%06x", (unsigned)(kRandom() & 0xffffff));
+        std::string k = akParent + "/" + apPrefix + ac;
+        if (fs::create_directory(fs::u8path(k), ec))
+        {
+            kPath = k;
+            return;
+        }
+        if (ec)
+            break;
+    }
+    throw Failure("Can't write in " + akParent + (ec ? ": " + ec.message() : std::string()));
 }
 
 WorkFolder::~WorkFolder()
 {
     std::error_code ec;
-    fs::remove_all(kPath, ec);
+    fs::remove_all(fs::u8path(kPath), ec);
 }
 
 std::string FindTool(const std::string& akName)
 {
     std::string kPath = getenv("PATH") ? getenv("PATH") : "";
+#ifdef _WIN32
+    if (const char* w = getenv("SystemRoot"))   // curl.exe and tar.exe come with Windows 10 and 11
+        kPath += std::string(";") + w + "\\System32";
+#else
     kPath += ":/usr/bin:/bin";
-    size_t i = 0;
-    while (i <= kPath.size())
-    {
-        size_t j = kPath.find(':', i);
-        if (j == std::string::npos)
-            j = kPath.size();
-        std::string kDir = kPath.substr(i, j - i);
-        if (!kDir.empty() && access((kDir + "/" + akName).c_str(), X_OK) == 0)
-            return kDir + "/" + akName;
-        i = j + 1;
-    }
-    return std::string();
+#endif
+    return SearchPath(kPath, akName);
+}
+
+std::string PluginsFile(const std::string& akGame)
+{
+#ifdef _WIN32
+    const char* p = getenv("LOCALAPPDATA");   // the Windows build reads the original game's place
+    return p ? Child(Child(p, "Oblivion"), "Plugins.txt") : std::string();
+#else
+    return Child(Child(Child(UserFolderOf(akGame), "Local"), "Oblivion"), "Plugins.txt");
+#endif
 }
 
 int RunTool(const std::vector<std::string>& akArgs, Job& akJob, const std::function<void(const std::string&)>& akLine)
@@ -460,8 +599,13 @@ std::vector<std::string> Job::TakeLog()
 void Job::Cancel()
 {
     bCancel = true;
-    if (int pid = iChild)
-        kill(pid, SIGTERM);
+#ifdef _WIN32
+    if (intptr_t h = iChild)
+        TerminateProcess((HANDLE)h, 1);
+#else
+    if (intptr_t pid = iChild)
+        kill((pid_t)pid, SIGTERM);
+#endif
 }
 
 Parts FindParts(const std::string& akPath)
@@ -530,25 +674,16 @@ std::string Describe(const Parts& akParts)
 std::string FindInnoextract()
 {
     std::string kPath = getenv("PATH") ? getenv("PATH") : "";
+#ifndef _WIN32
     // Where Homebrew and pip put it, which a process started from Finder or a file manager may not have on PATH.
     for (std::string kExtra : {std::string("/opt/homebrew/bin"), std::string("/usr/local/bin"), Home() + "/.local/bin"})
         kPath += ":" + kExtra;
-    size_t i = 0;
-    while (i <= kPath.size())
-    {
-        size_t j = kPath.find(':', i);
-        if (j == std::string::npos)
-            j = kPath.size();
-        std::string kDir = kPath.substr(i, j - i);
-        if (!kDir.empty())
-        {
-            std::string kExe = kDir + "/innoextract";
-            if (access(kExe.c_str(), X_OK) == 0)
-                return kExe;
-        }
-        i = j + 1;
-    }
-#ifdef __APPLE__
+#endif
+    if (std::string k = SearchPath(kPath, "innoextract"); !k.empty())
+        return k;
+#if defined(_WIN32)
+    throw Failure("innoextract was not found (Windows needs it only for --check: Install from GOG runs GOG's installer).");
+#elif defined(__APPLE__)
     throw Failure("innoextract was not found. Install it with Homebrew: brew install innoextract");
 #else
     throw Failure("innoextract was not found. Install it from your package manager, for example: "
@@ -593,6 +728,54 @@ void ExtractLauncherFiles(const std::string& akInstaller, const std::string& akD
     RunInnoextract(kArgs, akJob);
 }
 
+#ifdef _WIN32
+void Install(const std::string& akInstaller, const std::string& akDest, bool, Job& akJob)
+{
+    Parts kParts = FindParts(akInstaller);
+    akJob.Log(Describe(kParts));
+    std::error_code ec;
+    fs::path kDest = fs::absolute(fs::u8path(akDest), ec);
+    fs::create_directories(kDest, ec);
+    if (ec)
+        throw Failure("Can't create " + kDest.u8string() + ": " + ec.message());
+    unsigned long long uiNeed = kParts.uiBytes + kParts.uiBytes / 20;
+    fs::space_info kSpace = fs::space(kDest, ec);
+    if (!ec && kSpace.available < uiNeed)
+        throw Failure(kDest.u8string() + " has " + GbOf(kSpace.available) + " free, the game needs " + GbOf(uiNeed));
+    akJob.Log("Game folder: " + kDest.u8string());
+    akJob.fProgress = -1.f;
+    akJob.SetStage("GOG's installer is running...");
+    // GOG's own installer, silently into the folder: its window shows its progress (and its Cancel). Through the
+    // shell, so its administrator prompt can appear.
+    std::string kParams = Quote("/DIR=" + kDest.u8string()) + " /SILENT /SUPPRESSMSGBOXES /NORESTART /SP- /NOICONS";
+    SHELLEXECUTEINFOA kSei = {};
+    kSei.cbSize = sizeof(kSei);
+    kSei.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC;
+    kSei.lpFile = kParts.kExe.c_str();
+    kSei.lpParameters = kParams.c_str();
+    kSei.nShow = SW_SHOWNORMAL;
+    if (!ShellExecuteExA(&kSei) || !kSei.hProcess)
+    {
+        DWORD e = GetLastError();
+        if (e == ERROR_CANCELLED)   // the administrator prompt was declined
+            throw Failure("Cancelled");
+        throw Failure("GOG's installer didn't start: error " + std::to_string(e));
+    }
+    akJob.SetChild((intptr_t)kSei.hProcess);
+    WaitForSingleObject(kSei.hProcess, INFINITE);
+    DWORD uiCode = 1;
+    GetExitCodeProcess(kSei.hProcess, &uiCode);
+    akJob.SetChild(0);
+    CloseHandle(kSei.hProcess);
+    if (akJob.bCancel || uiCode == 2 || uiCode == 5)   // Inno Setup: cancelled before or while installing
+        throw Failure("Cancelled");
+    if (uiCode)
+        throw Failure("GOG's installer stopped with exit code " + std::to_string(uiCode) + ".");
+    akJob.SetStage("Checking the game...");
+    CheckGame(kDest.u8string(), akJob);
+    akJob.fProgress = 1.f;
+}
+#else
 void Install(const std::string& akInstaller, const std::string& akDest, bool abForce, Job& akJob)
 {
     std::string kExe = FindInnoextract();
@@ -659,4 +842,5 @@ void Install(const std::string& akInstaller, const std::string& akDest, bool abF
     CheckGame(kDest.string(), akJob);
     akJob.fProgress = 1.f;
 }
+#endif
 }

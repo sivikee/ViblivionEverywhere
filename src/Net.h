@@ -10,7 +10,8 @@
 
 namespace ve
 {
-    // This computer's viblivion build: "macos-arm64", "linux-x86_64" or "linux-aarch64"; empty when there is none.
+    // This computer's viblivion build: "windows-x64", "macos-arm64", "linux-x86_64" or "linux-aarch64"; empty when
+    // there is none.
     std::string Platform();
 
     // The viblivion version in akGame (written when the launcher put it there); empty when unknown.

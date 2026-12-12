@@ -1,13 +1,14 @@
 # ViblivionEverywhere
 
+[![Download for Windows](https://img.shields.io/badge/Download-Windows_x64-6E6E73?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/sivikee/ViblivionEverywhere/releases/latest/download/ViblivionEverywhere-windows-x64.zip)
 [![Download for macOS](https://img.shields.io/badge/Download-macOS_%28Apple_silicon%29-6E6E73?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/sivikee/ViblivionEverywhere/releases/latest/download/ViblivionEverywhere-macos-arm64.zip)
 [![Download for Linux x86_64](https://img.shields.io/badge/Download-Linux_x86__64-6E6E73?style=for-the-badge&logo=linux&logoColor=white)](https://github.com/sivikee/ViblivionEverywhere/releases/latest/download/ViblivionEverywhere-linux-x86_64.tar.gz)
 [![Download for Linux ARM64](https://img.shields.io/badge/Download-Linux_ARM64-6E6E73?style=for-the-badge&logo=linux&logoColor=white)](https://github.com/sivikee/ViblivionEverywhere/releases/latest/download/ViblivionEverywhere-linux-aarch64.tar.gz)
 [![Latest release](https://img.shields.io/github/v/release/sivikee/ViblivionEverywhere?style=for-the-badge&label=Latest&color=8B2A1E)](https://github.com/sivikee/ViblivionEverywhere/releases/latest)
 
 A launcher for [viblivion](https://github.com/new-coke/viblivion), the native 64-bit port of The Elder Scrolls IV:
-Oblivion, on Linux and macOS. It keeps viblivion up to date, installs the game from GOG's Windows installer and
-copies it to a Nintendo Switch, in the style of the original game's launcher.
+Oblivion, on Windows, Linux and macOS. It keeps viblivion up to date, installs the game from GOG's offline installer
+and copies it to a Nintendo Switch, in the style of the original game's launcher.
 
 Needs the original 2006 Oblivion (Game of the Year Deluxe, GOG or Steam), not Oblivion Remastered. No game data or
 game art is included.
@@ -33,18 +34,21 @@ The launcher credits viblivion and tes4decomp on every screen too.
 1. Download your platform's archive with the buttons above (or from
    [Releases](https://github.com/sivikee/ViblivionEverywhere/releases)) and extract it into an empty folder, or into
    the folder that holds your Oblivion Data.
-2. macOS only, once: `xattr -dr com.apple.quarantine /path/to/that/folder`.
-3. Run `ViblivionEverywhere` there.
+2. macOS only, once: `xattr -dr com.apple.quarantine /path/to/that/folder`. Windows: the launcher isn't
+   code-signed, so SmartScreen may say it protected your PC; pick More info, then Run anyway.
+3. Run `ViblivionEverywhere` (`ViblivionEverywhere.exe` on Windows) there.
 
 Each time it starts, it checks viblivion's latest release and downloads it into that folder when it's newer than what
 the folder has. Offline, it keeps the version already there. **Update viblivion** checks again on demand, with its
 progress on the loading bar; the line under the menu shows the version you have.
 
-- **Install from GOG.** GOG's installer only runs on Windows. Pick the offline installer's `setup_*.exe` (its
-  `setup_*-1.bin` and `-2.bin` parts beside it) and the game unpacks into the folder, with GOG's `Plugins.txt`
-  (which turns the DLCs on) and `Oblivion.ini` where viblivion reads them. Needs
-  [innoextract](https://constexpr.org/innoextract/): `brew install innoextract` or `sudo apt install innoextract`.
-  Files already in the folder are kept, and Cancel leaves nothing behind.
+- **Install from GOG.** Pick the offline installer's `setup_*.exe` (its `setup_*-1.bin` and `-2.bin` parts beside
+  it). On Linux and macOS the game unpacks into the folder, with GOG's `Plugins.txt` (which turns the DLCs on) and
+  `Oblivion.ini` where viblivion reads them. That needs [innoextract](https://constexpr.org/innoextract/):
+  `brew install innoextract` or `sudo apt install innoextract`. Files already in the folder are kept, and Cancel
+  leaves nothing behind. On Windows it runs GOG's own installer into the folder instead: its window shows the
+  progress and has the Cancel. (The Windows install path is built and tested on GitHub Actions only so far; reports
+  from a real install are welcome.)
 - **Install to Switch.** Pick the Switch's SD card (mounted on this computer). It downloads viblivion's latest Switch
   build to `switch/oblivion` on the card and copies Data, `Plugins.txt` and `Oblivion_default.ini` next to it. Data
   files already on the card are kept, so running it again only copies what's missing (and brings the Switch build up
@@ -66,14 +70,26 @@ ViblivionEverywhere --to-switch /path/to/card copy the game and the latest Switc
 --game DIR                                    the game folder, instead of the launcher's own
 ```
 
-Downloads use `curl` (or `wget`); archives open with `unzip` and `tar`, which macOS and most Linux desktops have.
-Linux builds need glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36) and nothing else; macOS builds need
+Downloads use `curl` (or `wget`); archives open with `unzip` and `tar`, which macOS and most Linux desktops have, and
+which come with Windows 10 (1803) and 11. The Windows build needs 64-bit Windows 10 or 11 and nothing else. Linux
+builds need glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36) and nothing else; macOS builds need
 macOS 13.3 or newer on Apple silicon (viblivion has no Intel Mac build).
 
 ## Building
 
 CMake, Ninja, a C++17 compiler, Python 3 and SDL2's development files (`brew install cmake ninja sdl2`,
-`sudo apt install clang cmake ninja-build libsdl2-dev`).
+`sudo apt install clang cmake ninja-build libsdl2-dev`). On Windows: Visual Studio 2022 (C++ workload), CMake and
+Python, with SDL2 built in:
+
+```
+python -I tools/get_deps.py --sdl
+python -I tools/build_sdl.py
+cmake -G "Visual Studio 17 2022" -A x64 -B build -DVE_STATIC_SDL=ON
+cmake --build build --config Release
+python -I tests/launcher_test.py
+```
+
+Elsewhere:
 
 ```
 python3 -I tools/get_deps.py
@@ -83,7 +99,7 @@ python3 -I tests/launcher_test.py
 ```
 
 `tools/get_deps.py` fetches stb_truetype and the font, checked against pinned SHA-256 sums, into `deps/`. Release
-builds put SDL2 inside the binary: `tools/get_deps.py --sdl`, `sh tools/build_sdl.sh`, then configure with
+builds put SDL2 inside the binary: `tools/get_deps.py --sdl`, `tools/build_sdl.py`, then configure with
 `-DVE_STATIC_SDL=ON`; `tools/package.py` makes the archives. Pushing a `v*` tag runs all of that on GitHub Actions
 (`.github/workflows/release.yml`) and publishes the release.
 

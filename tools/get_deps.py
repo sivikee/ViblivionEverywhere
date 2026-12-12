@@ -1,6 +1,6 @@
 # Fetches the launcher's third-party files into deps/ (not in git), each checked against its SHA-256:
 #   stb_truetype (public domain or MIT) and Uncial Antiqua (SIL OFL 1.1), always;
-#   SDL2's source, with --sdl, for a release build with SDL2 built in (tools/build_sdl.sh).
+#   SDL2's source, with --sdl, for a release build with SDL2 built in (tools/build_sdl.py).
 #
 #   python3 -I tools/get_deps.py [--sdl]
 import hashlib, os, sys, urllib.request

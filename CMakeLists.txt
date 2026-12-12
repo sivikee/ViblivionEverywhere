@@ -1,10 +1,13 @@
-# ViblivionEverywhere: the launcher for viblivion on Linux and macOS.
+# ViblivionEverywhere: the launcher for viblivion on Windows, Linux and macOS.
 #   python3 -I tools/get_deps.py && cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Release && ninja -C build
-# Release builds put SDL2 inside the binary: tools/get_deps.py --sdl, tools/build_sdl.sh, then -DVE_STATIC_SDL=ON.
+# Release builds put SDL2 inside the binary: tools/get_deps.py --sdl, tools/build_sdl.py, then -DVE_STATIC_SDL=ON.
 cmake_minimum_required(VERSION 3.20)
 project(ViblivionEverywhere C CXX)
 
-option(VE_STATIC_SDL "link the static SDL2 from tools/build_sdl.sh (build/sdl2)" OFF)
+option(VE_STATIC_SDL "link the static SDL2 from tools/build_sdl.py (build/sdl2)" OFF)
+if(MSVC AND VE_STATIC_SDL)   # the C runtime inside the exe too: no Visual C++ redistributable needed
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
 
 set(DEPS ${CMAKE_CURRENT_SOURCE_DIR}/deps)
 set(FONT ${DEPS}/uncialantiqua/UncialAntiqua-Regular.ttf)
@@ -25,16 +28,33 @@ endif()
 
 add_executable(ViblivionEverywhere src/Launcher.cpp src/GogInstall.cpp src/Net.cpp ${FONT_C})
 set_target_properties(ViblivionEverywhere PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+# build/ViblivionEverywhere(.exe) with every generator, Visual Studio's per-configuration folders included.
+set_target_properties(ViblivionEverywhere PROPERTIES RUNTIME_OUTPUT_DIRECTORY $<1:${CMAKE_BINARY_DIR}>)
+if(WIN32)
+    target_sources(ViblivionEverywhere PRIVATE src/ViblivionEverywhere.manifest)
+    set_target_properties(ViblivionEverywhere PROPERTIES WIN32_EXECUTABLE ON)
+    target_compile_definitions(ViblivionEverywhere PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
+    target_link_libraries(ViblivionEverywhere PRIVATE ole32 shell32 uuid)
+    if(MSVC)
+        target_compile_options(ViblivionEverywhere PRIVATE /utf-8)
+    endif()
+endif()
 target_include_directories(ViblivionEverywhere PRIVATE ${DEPS}/stb)
 
 if(VE_STATIC_SDL)
     find_package(SDL2 CONFIG REQUIRED PATHS ${CMAKE_CURRENT_SOURCE_DIR}/build/sdl2 NO_DEFAULT_PATH)
+    if(WIN32)
+        target_link_libraries(ViblivionEverywhere PRIVATE SDL2::SDL2main)
+    endif()
     target_link_libraries(ViblivionEverywhere PRIVATE SDL2::SDL2-static)
-    if(NOT APPLE)   # nothing beyond glibc on players' PCs
+    if(NOT APPLE AND NOT WIN32)   # nothing beyond glibc on players' PCs
         target_link_options(ViblivionEverywhere PRIVATE -static-libstdc++ -static-libgcc -Wl,-z,noexecstack)
     endif()
 else()
     find_package(SDL2 REQUIRED)
+    if(WIN32 AND TARGET SDL2::SDL2main)
+        target_link_libraries(ViblivionEverywhere PRIVATE SDL2::SDL2main)
+    endif()
     if(TARGET SDL2::SDL2)
         target_link_libraries(ViblivionEverywhere PRIVATE SDL2::SDL2)
     else()
@@ -42,5 +62,7 @@ else()
         target_link_libraries(ViblivionEverywhere PRIVATE ${SDL2_LIBRARIES})
     endif()
 endif()
-find_package(Threads REQUIRED)
-target_link_libraries(ViblivionEverywhere PRIVATE Threads::Threads)
+if(NOT WIN32)
+    find_package(Threads REQUIRED)
+    target_link_libraries(ViblivionEverywhere PRIVATE Threads::Threads)
+endif()
