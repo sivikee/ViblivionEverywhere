@@ -42,6 +42,9 @@ Each time it starts, it checks viblivion's latest release and downloads it into 
 the folder has. Offline, it keeps the version already there. **Update viblivion** checks again on demand, with its
 progress on the loading bar; the line under the menu shows the version you have.
 
+It also checks for a newer ViblivionEverywhere (from v0.1.3 on) and, when there is one, asks whether to update: the new
+launcher is downloaded, put in place of this one and started.
+
 - **Install from GOG.** Pick the offline installer's `setup_*.exe` (its `setup_*-1.bin` and `-2.bin` parts beside
   it). On Linux and macOS the game unpacks into the folder, with GOG's `Plugins.txt` (which turns the DLCs on) and
   `Oblivion.ini` where viblivion reads them. That needs [innoextract](https://constexpr.org/innoextract/):
@@ -84,6 +87,7 @@ From a terminal:
 
 ```
 ViblivionEverywhere --update                  bring viblivion in the game folder to its latest release
+ViblivionEverywhere --update-launcher         replace this launcher with its latest release
 ViblivionEverywhere --install setup_*.exe     install from GOG (--force replaces files already there)
 ViblivionEverywhere --check setup_*.exe       test a GOG download against its checksums
 ViblivionEverywhere --to-switch /path/to/card copy the game and the latest Switch build to an SD card

@@ -62,10 +62,10 @@ jobs:
       - name: Build
         run: |
           if [ "$RUNNER_OS" = Windows ]; then
-            cmake -G "Visual Studio 17 2022" -A x64 -B build -DVE_STATIC_SDL=ON
+            cmake -G "Visual Studio 17 2022" -A x64 -B build -DVE_STATIC_SDL=ON -DVE_VERSION="$VERSION"
             cmake --build build --config Release
           else
-            cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Release -DVE_STATIC_SDL=ON -DCMAKE_OSX_DEPLOYMENT_TARGET=13.3
+            cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Release -DVE_STATIC_SDL=ON -DVE_VERSION="$VERSION" -DCMAKE_OSX_DEPLOYMENT_TARGET=13.3
             ninja -C build
           fi
       - name: Needs nothing beyond the system

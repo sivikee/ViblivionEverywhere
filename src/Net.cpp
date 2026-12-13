@@ -25,6 +25,13 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
+
+#ifndef VE_VERSION
+#define VE_VERSION "dev"
+#endif
 
 namespace fs = std::filesystem;
 using gog::Failure;
@@ -36,6 +43,8 @@ namespace
     const char kReleases[] = "https://api.github.com/repos/new-coke/viblivion/releases/latest";
     // viblivion has no iOS release of its own yet: the fork that carries the iOS port publishes it.
     const char kIosReleases[] = "https://api.github.com/repos/sivikee/viblivion/releases/latest";
+    // The launcher's own releases (VE_LAUNCHER_RELEASES_URL replaces it: the tests).
+    const char kLauncherReleases[] = "https://api.github.com/repos/sivikee/ViblivionEverywhere/releases/latest";
     const char kVersionFile[] = ".viblivion-version";
 #ifdef _WIN32
     const char kGameBinary[] = "Oblivion64.exe";
@@ -341,6 +350,135 @@ std::string Update(const std::string& akGame, gog::Job& akJob, bool* apUpdated)
     akJob.fProgress = 1.f;
     akJob.Log("viblivion " + r.kTag + " is in " + akGame);
     *apUpdated = true;
+    return r.kTag;
+}
+
+const char* LauncherVersion() { return VE_VERSION; }
+
+namespace
+{
+    // "v1.2.3" as numbers; empty when it isn't a release tag (a build of one's own: "dev", "dev-<commit>").
+    std::vector<unsigned long> TagNumbers(const std::string& akTag)
+    {
+        std::vector<unsigned long> kOut;
+        if (akTag.size() < 2 || akTag[0] != 'v' || !isdigit((unsigned char)akTag[1]))
+            return kOut;
+        const char* p = akTag.c_str() + 1;
+        for (;;)
+        {
+            char* pEnd = nullptr;
+            kOut.push_back(strtoul(p, &pEnd, 10));
+            if (*pEnd != '.' || !isdigit((unsigned char)pEnd[1]))
+                break;
+            p = pEnd + 1;
+        }
+        return kOut;
+    }
+
+    std::string LauncherAsset()
+    {
+        std::string kPlatform = Platform();
+        if (kPlatform.empty())
+            throw Failure("ViblivionEverywhere has no build for this computer.");
+        return "-" + kPlatform + (kPlatform.compare(0, 5, "linux") == 0 ? ".tar.gz" : ".zip");
+    }
+
+    const char* LauncherReleasesUrl()
+    {
+        const char* p = getenv("VE_LAUNCHER_RELEASES_URL");
+        return p && *p ? p : kLauncherReleases;
+    }
+
+#ifdef _WIN32
+    const char kLauncherExe[] = "ViblivionEverywhere.exe";
+#else
+    const char kLauncherExe[] = "ViblivionEverywhere";
+#endif
+}
+
+bool IsNewerLauncher(const std::string& akTag, const std::string& akThan)
+{
+    std::vector<unsigned long> a = TagNumbers(akTag), b = TagNumbers(akThan);
+    return !a.empty() && !b.empty() && a > b;
+}
+
+std::string LatestLauncher(gog::Job& akJob)
+{
+    return Latest(LauncherAsset(), akJob, LauncherReleasesUrl()).kTag;
+}
+
+std::string LauncherPath()
+{
+#ifdef _WIN32
+    std::wstring k(32768, L'\0');
+    DWORD n = GetModuleFileNameW(nullptr, &k[0], (DWORD)k.size());
+    k.resize(n);
+    return fs::path(k).u8string();
+#elif defined(__APPLE__)
+    uint32_t n = 0;
+    _NSGetExecutablePath(nullptr, &n);
+    std::string k(n, '\0');
+    if (_NSGetExecutablePath(&k[0], &n) != 0)
+        return std::string();
+    k.resize(strlen(k.c_str()));
+    std::error_code ec;
+    fs::path p = fs::canonical(fs::u8path(k), ec);
+    return ec ? k : p.u8string();
+#else
+    std::error_code ec;
+    fs::path p = fs::read_symlink("/proc/self/exe", ec);
+    return ec ? std::string() : p.u8string();
+#endif
+}
+
+void CleanUpLauncherUpdate(const std::string& akExe)
+{
+    std::error_code ec;
+    fs::remove(fs::u8path(akExe + ".old"), ec);   // Windows: the launcher an update replaced
+}
+
+std::string UpdateLauncher(const std::string& akExe, gog::Job& akJob)
+{
+    if (akExe.empty())
+        throw Failure("Can't tell where ViblivionEverywhere is, so it can't replace itself.");
+    akJob.fProgress = -1.f;
+    akJob.SetStage("Checking for the latest ViblivionEverywhere...");
+    Release r = Latest(LauncherAsset(), akJob, LauncherReleasesUrl());
+    fs::path kExe = fs::u8path(akExe);
+    // Beside the launcher, so putting the new one in place is a rename.
+    gog::WorkFolder kWork(kExe.parent_path().u8string(), ".ve-launcher-update-");
+    std::string kArchive = kWork.kPath + "/" + r.kName, kOpen = kWork.kPath + "/files";
+    Download(r, "ViblivionEverywhere", kArchive, akJob);
+    akJob.SetStage("Unpacking ViblivionEverywhere " + r.kTag + "...");
+    fs::create_directories(fs::u8path(kOpen));
+    Extract(kArchive, kOpen, akJob);
+    std::string kNew = gog::Child(kOpen, kLauncherExe);
+    if (kNew.empty())
+        throw Failure("The download " + r.kName + " has no " + kLauncherExe + ".");
+    akJob.SetStage("Putting ViblivionEverywhere " + r.kTag + " in place...");
+    std::error_code ec;
+#ifdef _WIN32
+    // A running .exe can't be replaced, but it can be renamed: the old one goes aside until the next start.
+    fs::path kOld = fs::u8path(akExe + ".old");
+    fs::remove(kOld, ec);
+    fs::rename(kExe, kOld, ec);
+    if (ec)
+        throw Failure("Can't replace " + akExe + ": " + ec.message());
+    fs::rename(fs::u8path(kNew), kExe, ec);
+    if (ec)
+    {
+        std::error_code ec2;
+        fs::rename(kOld, kExe, ec2);
+        throw Failure("Can't replace " + akExe + ": " + ec.message());
+    }
+#else
+    chmod(kNew.c_str(), 0755);
+    fs::rename(fs::u8path(kNew), kExe, ec);   // the running launcher keeps its old file until it exits
+    if (ec)
+        throw Failure("Can't replace " + akExe + ": " + ec.message());
+#endif
+    akJob.fProgress = 1.f;
+    akJob.Log("ViblivionEverywhere " + r.kTag + " is in " + akExe);
     return r.kTag;
 }
 

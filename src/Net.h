@@ -41,6 +41,21 @@ namespace ve
     // Returns the version akGame has after; *apUpdated says whether it downloaded. Throws gog::Failure.
     std::string Update(const std::string& akGame, gog::Job& akJob, bool* apUpdated);
 
+    // The launcher's own updates, from its GitHub releases (sivikee/ViblivionEverywhere; VE_LAUNCHER_RELEASES_URL
+    // replaces the address). This build's version: the release tag it was built for, "dev" for a build of one's own.
+    const char* LauncherVersion();
+    // akTag is a newer release than akThan; false when either isn't a release tag ("dev").
+    bool IsNewerLauncher(const std::string& akTag, const std::string& akThan);
+    // The latest release's tag. Throws gog::Failure.
+    std::string LatestLauncher(gog::Job& akJob);
+    // The running launcher's own file; empty when unknown.
+    std::string LauncherPath();
+    // Downloads the latest release for this computer and puts its launcher in akExe's place (Windows: the running one
+    // moves aside to akExe.old, which CleanUpLauncherUpdate removes on the next start). Returns its tag. Throws
+    // gog::Failure.
+    std::string UpdateLauncher(const std::string& akExe, gog::Job& akJob);
+    void CleanUpLauncherUpdate(const std::string& akExe);
+
     // akCard has Nintendo/ or switch/ at its root.
     bool LooksLikeSwitchCard(const std::string& akCard);
 

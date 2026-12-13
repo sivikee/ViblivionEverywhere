@@ -39,6 +39,10 @@ if(NOT EXISTS ${IOS_SCRIPT_C} OR ${IOS_SCRIPT} IS_NEWER_THAN ${IOS_SCRIPT_C})
 endif()
 
 add_executable(ViblivionEverywhere src/Launcher.cpp src/GogInstall.cpp src/Net.cpp ${FONT_C} ${IOS_SCRIPT_C})
+# The release tag this build is for (the release workflow passes it); a build of one's own is "dev" and never offers to
+# update itself.
+set(VE_VERSION "dev" CACHE STRING "The launcher's version: its release tag")
+target_compile_definitions(ViblivionEverywhere PRIVATE VE_VERSION="${VE_VERSION}")
 set_target_properties(ViblivionEverywhere PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
 # build/ViblivionEverywhere(.exe) with every generator, Visual Studio's per-configuration folders included.
 set_target_properties(ViblivionEverywhere PROPERTIES RUNTIME_OUTPUT_DIRECTORY $<1:${CMAKE_BINARY_DIR}>)

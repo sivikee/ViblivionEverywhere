@@ -4,6 +4,7 @@
 //   ViblivionEverywhere [setup_*.exe]          the launcher; given an installer (or one dropped on the window), it
 //                                              starts installing it
 //   ViblivionEverywhere --update               brings viblivion in the game folder to its latest release
+//   ViblivionEverywhere --update-launcher      puts the latest ViblivionEverywhere release in this one's place
 //   ViblivionEverywhere --install setup_*.exe [--force]
 //   ViblivionEverywhere --check setup_*.exe    tests the installer's files against their checksums
 //   ViblivionEverywhere --parts setup_*.exe    checks the .bin parts are beside it
@@ -539,6 +540,11 @@ public:
             kJob.Cancel();
             kWorker.join();
         }
+        if (kSelfCheck.joinable())
+        {
+            kSelfJob.Cancel();
+            kSelfCheck.join();
+        }
         DropArt();
         kTrack.Reset();
         kFill.Reset();
@@ -556,6 +562,7 @@ public:
     std::string kGame = GameDir();
     bool bQuit = false;
     std::string kLaunch;   // Oblivion64 to start once the window is gone
+    std::string kRelaunch;   // the launcher itself, just updated, to start once the window is gone
 
     // abUpdate: bring viblivion to its latest release now.
     void Start(bool abUpdate)
@@ -564,8 +571,22 @@ public:
         StartMusic(kGame);
         std::string kHave = ve::InstalledVersion(kGame);
         kStatus = kHave.empty() ? std::string() : "viblivion " + kHave;
+        ve::CleanUpLauncherUpdate(ve::LauncherPath());
         if (abUpdate && !ve::Platform().empty())
             BeginUpdate();
+        // A newer launcher? Asked behind the menu; Update() offers it once the menu is free. Release builds only.
+        if (abUpdate && !ve::Platform().empty() && ve::IsNewerLauncher("v999999", ve::LauncherVersion()))
+            kSelfCheck = std::thread([this] {
+                try
+                {
+                    kSelfLatest = ve::LatestLauncher(kSelfJob);
+                }
+                catch (const std::exception& e)
+                {
+                    printf("launcher update check: %s\n", e.what());
+                }
+                bSelfChecked = true;
+            });
         Layout();
     }
 
@@ -676,6 +697,13 @@ public:
             StartMusic(kTemp);
             Layout();
         }
+        if (bSelfChecked && !bSelfOffered && eState == State::Menu)
+        {
+            bSelfOffered = true;
+            kSelfCheck.join();
+            if (ve::IsNewerLauncher(kSelfLatest, ve::LauncherVersion()))
+                OfferLauncherUpdate();
+        }
         if (eState == State::Working && !bWorkerDone && Busy() != bLaidOutBusy)
             Layout();   // the update check found a newer viblivion and is downloading it
         if (eState == State::Working && bWorkerDone && eJob != Job::Gog)
@@ -783,7 +811,14 @@ private:
     int iSelected = 0;
     State eState = State::Menu;
     int iShownWidth = 0, iShownHeight = 0;
-    enum class Job { Gog, Update, Switch, Ios, Sync } eJob = Job::Gog;
+    enum class Job { Gog, Update, Switch, Ios, Sync, Launcher } eJob = Job::Gog;
+    // The launcher's own update check (Start): its thread, the latest release's tag once bSelfChecked, and whether
+    // the player was asked.
+    std::thread kSelfCheck;
+    gog::Job kSelfJob;
+    std::atomic<bool> bSelfChecked{false};
+    std::string kSelfLatest, kLauncherTag;
+    bool bSelfOffered = false;
     std::string kSyncReport;   // what Sync my saves did
     std::string kIosTag;   // the iOS build Install to iPhone put on the device
     bool bIosKeptGame = false;   // ...as an update: the game was there already
@@ -1159,6 +1194,19 @@ private:
             }
             return;
         }
+        if (eJob == Job::Launcher)
+        {
+            if (bCancelled)
+                kNote = "Cancelled.";
+            else if (!kError.empty())
+                SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Update ViblivionEverywhere", kError.c_str(), pWindow);
+            else
+            {
+                kRelaunch = ve::LauncherPath();   // the new one starts as this one closes
+                bQuit = true;
+            }
+            return;
+        }
         if (eJob == Job::Sync)
         {
             if (bCancelled)
@@ -1238,6 +1286,22 @@ private:
         });
         Layout();
         iSelected = FirstEnabled(0, 1);
+    }
+
+    // A newer ViblivionEverywhere is out: update now (it restarts when done), or later.
+    void OfferLauncherUpdate()
+    {
+        const SDL_MessageBoxButtonData kChoice[] = {{SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "Later"},
+                                                    {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 1, "Update"}};
+        std::string kMsg = "ViblivionEverywhere " + kSelfLatest + " is out (this is " + ve::LauncherVersion() +
+                           "). Update now? It downloads the new launcher, puts it in this one's place and starts it.";
+        SDL_MessageBoxData kData = {SDL_MESSAGEBOX_INFORMATION, pWindow, "Update ViblivionEverywhere", kMsg.c_str(), 2,
+                                    kChoice, nullptr};
+        int iPressed = 0;
+        if (SDL_ShowMessageBox(&kData, &iPressed) || iPressed != 1)
+            return;
+        kNote.clear();
+        StartJob(Job::Launcher, [this] { kLauncherTag = ve::UpdateLauncher(ve::LauncherPath(), kJob); });
     }
 
     // abShown: asked for with the button, so its progress shows even while it only checks.
@@ -1565,7 +1629,7 @@ int RunWindow(const std::string& akInstaller)
     int iPixels = kWidth;
     SDL_GetRendererOutputSize(pRenderer, &iPixels, nullptr);
     SDL_RenderSetLogicalSize(pRenderer, kWidth, kHeight);
-    std::string kLaunch;
+    std::string kLaunch, kRelaunch;
     {
         Launcher kLauncher(pRenderer, std::max(1.f, (float)iPixels / kWidth));
         kLauncher.pWindow = pWindow;
@@ -1592,6 +1656,7 @@ int RunWindow(const std::string& akInstaller)
             kLauncher.Draw();
         }
         kLaunch = kLauncher.kLaunch;
+        kRelaunch = kLauncher.kRelaunch;
         SDL_SetWindowHitTest(pWindow, nullptr, nullptr);
     }
     SDL_DestroyRenderer(pRenderer);
@@ -1599,6 +1664,8 @@ int RunWindow(const std::string& akInstaller)
     SDL_Quit();
     if (!kLaunch.empty())
         LaunchGame(kLaunch);
+    if (!kRelaunch.empty())
+        LaunchGame(kRelaunch);   // the updated launcher, in its folder
     return 0;
 }
 
@@ -1637,7 +1704,8 @@ int Render(const std::string& akOut)
 int Usage()
 {
     fprintf(stderr, "usage: ViblivionEverywhere [setup_*.exe]\n"
-                    "       ViblivionEverywhere --update | --install setup_*.exe [--force] | --check setup_*.exe |\n"
+                    "       ViblivionEverywhere --update | --update-launcher | --install setup_*.exe [--force] |\n"
+                    "                           --check setup_*.exe |\n"
                     "                           --parts setup_*.exe | --to-switch CARD | --to-ios [--device UDID] | --sync-saves |\n"
                     "                           --render out.bmp  [--game DIR]\n");
     return 2;
@@ -1680,7 +1748,8 @@ int main(int argc, char** argv)
         else
             return Usage();
     }
-    if (kInstaller.empty() && kMode != "--update" && kMode != "--to-ios" && kMode != "--sync-saves")
+    if (kInstaller.empty() && kMode != "--update" && kMode != "--to-ios" && kMode != "--sync-saves" &&
+        kMode != "--update-launcher")
         return Usage();
     if (kMode == "--render")
         return Render(kInstaller);
@@ -1693,6 +1762,17 @@ int main(int argc, char** argv)
             bool bUpdated = false;
             std::string kTag = ve::Update(kDest, kJob, &bUpdated);
             printf("viblivion %s is in %s%s\n", kTag.c_str(), kDest.c_str(), bUpdated ? " (downloaded)" : " (the latest)");
+        }
+        else if (kMode == "--update-launcher")
+        {
+            // A build of one's own ("dev") takes the latest release; a release build only a newer one.
+            std::string kLatest = ve::LatestLauncher(kJob);
+            const char* pMine = ve::LauncherVersion();
+            if (ve::IsNewerLauncher(kLatest, pMine) || !ve::IsNewerLauncher("v999999", pMine))
+                printf("ViblivionEverywhere %s is in %s (it was %s)\n",
+                       ve::UpdateLauncher(ve::LauncherPath(), kJob).c_str(), ve::LauncherPath().c_str(), pMine);
+            else
+                printf("ViblivionEverywhere %s is the latest\n", pMine);
         }
         else if (kMode == "--sync-saves")
             printf("%s\n", ve::SyncSaves(kDest, kJob).c_str());

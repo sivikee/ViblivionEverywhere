@@ -381,6 +381,47 @@ class Update(Releases):
         self.assertNotIn(GAME_BINARY, os.listdir(self.game))
 
 
+@unittest.skipUnless(shutil.which('curl') and this_platform(), 'needs curl and a launcher build for this computer')
+class LauncherUpdate(Base):
+    """--update-launcher: the latest ViblivionEverywhere release in place of a copy of the launcher."""
+    def setUp(self):
+        super().setUp()
+        self.bin = os.path.join(self.tmp, 'launcher')
+        os.makedirs(self.bin)
+        self.copy = os.path.join(self.bin, EXE)
+        shutil.copy2(LAUNCHER, self.copy)
+
+    def release(self, tag):
+        name = 'ViblivionEverywhere-' + this_platform()
+        path = os.path.join(self.tmp, 'launcher-releases', name)
+        make_archive(path, {EXE: (b'new launcher', 0o755), 'README.txt': (b'readme', 0o644)})
+        self.env['VE_LAUNCHER_RELEASES_URL'] = publish(os.path.dirname(path), tag, {name: path})
+
+    def update(self):
+        return subprocess.run([self.copy, '--update-launcher'], capture_output=True, text=True, env=self.env,
+                              timeout=120)
+
+    def test_replaces_itself(self):
+        self.release('v999.0.0')   # newer than any build
+        r = self.update()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('ViblivionEverywhere v999.0.0 is in', r.stdout)
+        self.assertEqual(read(self.copy), 'new launcher')
+        self.assertTrue(os.access(self.copy, os.X_OK))
+        left = sorted(os.listdir(self.bin))
+        # Windows moves the running launcher aside; the next start removes it.
+        self.assertEqual(left, [EXE, EXE + '.old'] if WINDOWS else [EXE])
+
+    def test_offline_keeps_it(self):
+        self.env['VE_LAUNCHER_RELEASES_URL'] = file_url(os.path.join(self.tmp, 'nothing.json'))
+        before = pathlib.Path(self.copy).read_bytes()
+        r = self.update()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn('Download failed', r.stderr)
+        self.assertEqual(pathlib.Path(self.copy).read_bytes(), before)
+        self.assertEqual(os.listdir(self.bin), [EXE])
+
+
 class Switch(Releases):
     def setUp(self):
         super().setUp()
