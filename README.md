@@ -24,12 +24,13 @@ game art is included.
   build it downloads is theirs, from their releases.
 - **[tes4decomp-public](https://github.com/SurDno/tes4decomp-public)** by **SurDno**: the source reconstruction of
   Oblivion that viblivion is built on. All decompilation credit goes to that project.
+- **ViblivionEverywhere** and viblivion's **[iOS port](https://github.com/sivikee/viblivion/tree/ios)** by
+  **sivikee**, made together with Claude.
 - [Uncial Antiqua](https://github.com/google/fonts/tree/main/ofl/uncialantiqua) (SIL Open Font License) for the
   labels the original launcher has no art for, [stb_truetype](https://github.com/nothings/stb) to draw them, and
   [SDL2](https://www.libsdl.org) for the window.
 
-The launcher credits viblivion and tes4decomp on every screen too. ViblivionEverywhere and the iOS port are by
-**sivikee**.
+The launcher credits viblivion and tes4decomp on every screen too.
 
 ## Using it
 
