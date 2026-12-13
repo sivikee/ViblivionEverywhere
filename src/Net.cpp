@@ -846,7 +846,12 @@ std::string MakeIosIpa(const std::string& akGame, const std::string& akOut, gog:
     // The zip tool first, so a missing one is said before a 5 GB copy.
     std::string kZip, kTar, kPython;
 #ifdef _WIN32
-    kTar = gog::FindTool("tar");   // Windows' bsdtar writes zips
+    // Windows' own bsdtar writes zips; a GNU tar earlier on PATH (Git's) doesn't.
+    std::error_code ecTar;
+    if (const char* w = getenv("SystemRoot"); w && fs::is_regular_file(fs::u8path(std::string(w) + "\\System32\\tar.exe"), ecTar))
+        kTar = std::string(w) + "\\System32\\tar.exe";
+    else
+        kTar = gog::FindTool("tar");
 #else
     kZip = gog::FindTool("zip");
 #endif
