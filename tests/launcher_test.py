@@ -532,7 +532,8 @@ class Ipa(Releases):
             self.assertIn('Payload/Oblivion.app/Oblivion', names)
             self.assertEqual(z.read('Payload/Oblivion.app/Game/Data/Oblivion.esm'), b'esm')
             self.assertEqual(z.read('Payload/Oblivion.app/Game/Data/Music/Explore/a.mp3'), b'mp3')
-            self.assertEqual(z.read('Payload/Oblivion.app/Game/Oblivion_default.ini'), b'[General]\n')
+            self.assertEqual(z.read('Payload/Oblivion.app/Game/Oblivion_default.ini'),
+                             read(os.path.join(self.game, 'Oblivion_default.ini'), 'rb'))   # as it is
             self.assertEqual(z.read('Payload/Oblivion.app/Game/Plugins.txt'), b'Oblivion.esm\nMod.esp\n')
         self.assertEqual([f for f in os.listdir(self.game) if f.startswith('.viblivion-ipa-') or f.endswith('.part')], [])
         self.assertEqual(read(os.path.join(self.game, 'Data', 'Oblivion.esm')), 'esm')   # the game itself untouched
