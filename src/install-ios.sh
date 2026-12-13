@@ -136,9 +136,18 @@ copy() {
         --source "$1" --destination "Documents/$2" >"$W/copy.log" 2>&1 ||
         fail "Copying $2 failed: $(grep -m1 -iE 'error|failed|space|unlock' "$W/copy.log" | sed 's/^ *//')"
 }
-# An update: the game is there from an earlier install (installing keeps the app's files), so only the app changes.
+# An update: the game is there from an earlier install (installing keeps the app's files), so only the app changes,
+# with the load order set here (Data Files) and the files at Data's top (mods: .esp, .esm, .bsa) the device hasn't.
 if xcrun devicectl device info files --device "$DEVICE" --domain-type appDataContainer --domain-identifier "$BUNDLE_ID" \
         --subdirectory Documents/Data >"$W/data.txt" 2>&1 && grep -qi "Oblivion.esm" "$W/data.txt"; then
+    for f in "$GAME"/Data/*; do
+        [ -f "$f" ] || continue
+        n=$(basename "$f")
+        grep -qiF -- "$n" "$W/data.txt" && continue
+        echo "STAGE: Copying $n to your device..."
+        copy "$f" "Data/$n"
+    done
+    [ -n "$PLUGINS" ] && [ -f "$PLUGINS" ] && copy "$PLUGINS" Local/Oblivion/Plugins.txt
     echo "KEPT: the game files already on the device"
     echo "STAGE: Done"
     exit 0

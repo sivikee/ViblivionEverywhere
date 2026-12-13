@@ -258,6 +258,16 @@ class Window(Base):
         data = self.render(folder)   # the full menu on a plain frame
         self.assertEqual(bmp_pixel(data, 2, 2), (92, 58, 30))
 
+    def test_data_files(self):
+        folder = os.path.join(self.tmp, 'mods')
+        stand_in_launcher_exe(os.path.join(folder, 'OblivionLauncher.exe'))
+        for name in ('Oblivion.esm', 'Knights.esp', 'Mod.esp'):
+            write(os.path.join(folder, 'Data', name), 'x')
+        write(os.path.join(folder, 'Local', 'Oblivion', 'Plugins.txt'), b'Oblivion.esm\r\nMod.esp\r\n', 'wb')
+        self.env['VE_RENDER_SCREEN'] = 'data-files'
+        data = self.render(folder)   # the list over the original's background
+        self.assertEqual(bmp_pixel(data, 20, 20), BACK)
+
     def test_original_art(self):
         folder = os.path.join(self.tmp, 'art')
         stand_in_launcher_exe(os.path.join(folder, 'OblivionLauncher.exe'))
@@ -457,14 +467,28 @@ class Switch(Releases):
         self.release('v2.0.0')
         self.assertEqual(self.to_switch().returncode, 0)
         write(os.path.join(self.home, 'Data', 'Oblivion.esm'), 'ESM')   # same size: kept
-        write(os.path.join(self.home, 'Plugins.txt'), 'mine')
+        write(os.path.join(self.home, 'Plugins.txt'), 'old')
         self.release('v2.1.0', switch_text='newer')
         r = self.to_switch()
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn('kept 2 already on the card', r.stdout)
         self.assertEqual(read(os.path.join(self.home, 'Data', 'Oblivion.esm')), 'ESM')
-        self.assertEqual(read(os.path.join(self.home, 'Plugins.txt')), 'mine')
+        # The load order set here (Data Files) goes to the card each time.
+        self.assertEqual(read(os.path.join(self.home, 'Plugins.txt')), 'Oblivion.esm\nKnights.esp\n')
         self.assertEqual(read(os.path.join(self.home, 'Oblivion.nro')), 'newer')
+
+    def test_plugins_txt_goes_with_unix_line_ends(self):
+        # Saved on Windows, \r\n: outside Windows the game took the \r as part of each name.
+        for path in self.plugins_files():
+            write(path, b'Oblivion.esm\r\nKnights.esp\r\nMod.esp', 'wb')
+        self.release('v2.0.0')
+        self.assertEqual(self.to_switch().returncode, 0)
+        self.assertEqual(read(os.path.join(self.home, 'Plugins.txt'), 'rb'), b'Oblivion.esm\nKnights.esp\nMod.esp')
+
+    def plugins_files(self):
+        if WINDOWS:
+            return [os.path.join(self.env['LOCALAPPDATA'], 'Oblivion', 'Plugins.txt')]
+        return [os.path.join(self.game, 'Local', 'Oblivion', 'Plugins.txt')]
 
     def test_offline_still_copies_the_game(self):
         self.env['VIBLIVION_RELEASES_URL'] = file_url(os.path.join(self.tmp, 'nothing.json'))
@@ -475,6 +499,46 @@ class Switch(Releases):
 
     def test_no_game(self):
         r = self.run_launcher('--to-switch', self.card, '--game', os.path.join(self.tmp, 'empty'))
+        self.assertEqual(r.returncode, 1)
+        self.assertIn('install it first', r.stderr)
+
+
+@unittest.skipUnless(shutil.which('zip') or WINDOWS, 'needs zip')
+class Ipa(Releases):
+    """--make-ipa: the latest iOS build with the game inside the app, for a sideloading tool."""
+    def setUp(self):
+        super().setUp()
+        for rel, data in (('Data/Oblivion.esm', 'esm'), ('Data/Music/Explore/a.mp3', 'mp3'),
+                          ('Oblivion_default.ini', '[General]\n')):
+            write(os.path.join(self.game, rel), data)
+        plugins = (os.path.join(self.tmp, 'localappdata', 'Oblivion', 'Plugins.txt') if WINDOWS
+                   else os.path.join(self.game, 'Local', 'Oblivion', 'Plugins.txt'))
+        if WINDOWS:
+            self.env['LOCALAPPDATA'] = os.path.join(self.tmp, 'localappdata')
+        write(plugins, b'Oblivion.esm\r\nMod.esp\r\n', 'wb')
+        name = 'viblivion-v0.2.0-ios.ipa'
+        path = os.path.join(self.rel, 'ios', name)
+        make_archive(path + '.zip', {'Payload/Oblivion.app/Oblivion': (b'app', 0o755),
+                                     'Payload/Oblivion.app/Info.plist': (b'plist', 0o644)})
+        os.rename(path + '.zip', path)
+        self.env['VIBLIVION_IOS_RELEASES_URL'] = publish(os.path.dirname(path), 'v0.2.0', {name: path})
+
+    def test_makes_the_ipa_with_the_game_inside(self):
+        r = self.run_launcher('--make-ipa', '--game', self.game)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        ipa = os.path.join(self.game, 'Oblivion-v0.2.0-ios.ipa')
+        with zipfile.ZipFile(ipa) as z:
+            names = set(z.namelist())
+            self.assertIn('Payload/Oblivion.app/Oblivion', names)
+            self.assertEqual(z.read('Payload/Oblivion.app/Game/Data/Oblivion.esm'), b'esm')
+            self.assertEqual(z.read('Payload/Oblivion.app/Game/Data/Music/Explore/a.mp3'), b'mp3')
+            self.assertEqual(z.read('Payload/Oblivion.app/Game/Oblivion_default.ini'), b'[General]\n')
+            self.assertEqual(z.read('Payload/Oblivion.app/Game/Plugins.txt'), b'Oblivion.esm\nMod.esp\n')
+        self.assertEqual([f for f in os.listdir(self.game) if f.startswith('.viblivion-ipa-') or f.endswith('.part')], [])
+        self.assertEqual(read(os.path.join(self.game, 'Data', 'Oblivion.esm')), 'esm')   # the game itself untouched
+
+    def test_no_game(self):
+        r = self.run_launcher('--make-ipa', '--game', os.path.join(self.tmp, 'empty'))
         self.assertEqual(r.returncode, 1)
         self.assertIn('install it first', r.stderr)
 

@@ -7,8 +7,9 @@
 [![Latest release](https://img.shields.io/github/v/release/sivikee/ViblivionEverywhere?style=for-the-badge&label=Latest&color=8B2A1E)](https://github.com/sivikee/ViblivionEverywhere/releases/latest)
 
 A launcher for [viblivion](https://github.com/new-coke/viblivion), the native 64-bit port of The Elder Scrolls IV:
-Oblivion, on Windows, Linux and macOS. It keeps viblivion up to date, installs the game from GOG's offline installer
-and copies it to a Nintendo Switch or installs it on an iPhone or iPad, in the style of the original game's launcher.
+Oblivion, on Windows, Linux and macOS. It keeps viblivion up to date, installs the game from GOG's offline installer,
+turns mods on and off, and copies the game to a Nintendo Switch or puts it on an iPhone or iPad, in the style of the
+original game's launcher.
 
 Needs the original 2006 Oblivion (Game of the Year Deluxe, GOG or Steam), not Oblivion Remastered. No game data or
 game art is included.
@@ -27,7 +28,8 @@ game art is included.
   labels the original launcher has no art for, [stb_truetype](https://github.com/nothings/stb) to draw them, and
   [SDL2](https://www.libsdl.org) for the window.
 
-The launcher credits viblivion and tes4decomp on every screen too.
+The launcher credits viblivion and tes4decomp on every screen too. ViblivionEverywhere and the iOS port are by
+**sivikee**.
 
 ## Using it
 
@@ -69,8 +71,16 @@ launcher is downloaded, put in place of this one and started.
   a movie, and text fields bring up the keyboard. It needs a provisioning profile that covers the app's bundle ID
   (`io.github.viblivion`) on your device: with a paid developer account Xcode makes a wildcard one; with a free
   Apple ID, make an empty iOS app with that bundle ID in Xcode and run it on the device once. Apps signed with a
-  free Apple ID stop opening after 7 days; install again to renew. On Windows and Linux the button explains that
-  it needs a Mac.
+  free Apple ID stop opening after 7 days; install again to renew. An update also brings the load order set in Data
+  Files and any new files at the top of Data (mods' .esp, .esm and .bsa) to the device.
+- **Make an iPhone/iPad .ipa** (Windows and Linux; on a Mac, Install to iPhone/iPad offers it too). Downloads the
+  latest iOS build and puts this game inside the app (`Oblivion.app/Game`: Data, `Oblivion_default.ini`,
+  `Plugins.txt`), written to the game folder as `Oblivion-<version>-ios.ipa` (about 5.5 GB). Sign and install it
+  with a sideloading tool such as Sideloadly or AltStore: no Mac or Xcode, and nothing to copy afterwards. Saves and
+  settings stay in the app's Documents folder. Needs `zip` on Linux (`sudo apt install zip`).
+- **Data Files.** The plugins in Data (masters first, each kind by date, as the game loads them), with a box for
+  each that says whether it loads, as in the original launcher: click one (or Enter) to turn it on or off, OK to save
+  `Plugins.txt`. Install to Switch and Install to iPhone/iPad take the load order along.
 - **Sync my saves.** Makes the saves the same on this computer, on a connected Switch's SD card (mounted here: in a
   card reader, or over USB with hekate's USB storage) and, on a Mac, on every iPhone and iPad connected over USB with
   Oblivion on it. Each save goes where it's missing; where copies differ, the newest wins (a save and its OBSE
@@ -95,6 +105,7 @@ ViblivionEverywhere --sync-saves              make the saves here, on a Switch c
 ViblivionEverywhere --to-ios [--device UDID]  sign and install the iOS build on the connected iPhone or iPad
                                               (the first one, without --device), and copy the game into it
                                               (macOS with Xcode)
+ViblivionEverywhere --make-ipa [OUT.ipa]      the latest iOS build with the game inside, for a sideloading tool
 --game DIR                                    the game folder, instead of the launcher's own
 ```
 
