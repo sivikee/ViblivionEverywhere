@@ -14,9 +14,9 @@ original game's launcher.
 Needs the original 2006 Oblivion (Game of the Year Deluxe, GOG or Steam), not Oblivion Remastered. No game data or
 game art is included.
 
-| No game yet | Getting viblivion | Installing from GOG | Ready |
-|---|---|---|---|
-| ![Dialog](docs/1-dialog.png) | ![Downloading](docs/2-downloading.png) | ![Installing](docs/3-installing.png) | ![Launcher](docs/4-launcher-menu.png) |
+| No game yet | Getting viblivion | Installing from GOG | Ready | Data Files |
+|---|---|---|---|---|
+| ![Dialog](docs/1-dialog.png) | ![Downloading](docs/2-downloading.png) | ![Installing](docs/3-installing.png) | ![Launcher](docs/4-launcher-menu.png) | ![Data Files](docs/5-data-files.png) |
 
 ## Credits
 
