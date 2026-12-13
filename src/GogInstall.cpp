@@ -536,6 +536,26 @@ std::string PluginsFile(const std::string& akGame)
 #endif
 }
 
+std::string PluginsFileToWrite(const std::string& akGame)
+{
+    if (std::string k = PluginsFile(akGame); !k.empty())
+        return k;
+#ifdef _WIN32
+    const char* p = getenv("LOCALAPPDATA");
+    if (!p)
+        return std::string();
+    std::string kBase = p;
+#else
+    std::string kBase = UserFolderOf(akGame);
+    if (std::string k = Child(kBase, "Local"); !k.empty())
+        kBase = k;
+    else
+        kBase += "/Local";
+#endif
+    std::string kDir = Child(kBase, "Oblivion");
+    return (kDir.empty() ? kBase + "/Oblivion" : kDir) + "/Plugins.txt";
+}
+
 int RunTool(const std::vector<std::string>& akArgs, Job& akJob, const std::function<void(const std::string&)>& akLine)
 {
     return Run(akArgs, akJob, akLine);

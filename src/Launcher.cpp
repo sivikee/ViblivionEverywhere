@@ -13,6 +13,8 @@
 //   ViblivionEverywhere --to-ios [--device UDID]  signs and installs viblivion's iOS build on the connected iPhone or
 //                                              iPad (the first one, without --device) and copies the game into it
 //                                              (macOS with Xcode)
+//   ViblivionEverywhere --make-ipa [OUT.ipa]   viblivion's latest iOS build with the game inside, for a sideloading
+//                                              tool (any computer)
 //   ViblivionEverywhere --render out.bmp       draws the window into a file (the tests)
 //   --game DIR                                 the game folder, instead of the launcher's own
 //
@@ -74,10 +76,12 @@ const int kRowY[3] = {182, 222, 262};
 // The menu's rows: Play and Exit on the original art's rows (142 and 302); the text rows (Install from GOG, Install to
 // Switch, Install to iPhone/iPad on a Mac, Sync my saves, Update viblivion) spread evenly from 182 to above Exit.
 const int kPlayRowY = 142, kTextRowY = 182, kExitRowY = 302;
+// Data Files: its list's rows (kListRows of kListRowH from kListY), and OK and Cancel under it.
+const int kListY = 134, kListRowH = 20, kListRows = 8, kListButtonsY = 302;
 // The dialog before the game is installed.
 const int kDialogWidth = 460, kDialogHeight = 220;
 // On every screen of the launcher.
-const char kCredit[] = "viblivion by new-coke, built on SurDno's tes4decomp";
+const char kCredit[] = "viblivion by new-coke, built on SurDno's tes4decomp; launcher by sivikee";
 
 std::string GameDir()
 {
@@ -518,7 +522,7 @@ struct Texture
     }
 };
 
-enum class Action { Play, Install, Switch, Ios, Sync, Update, Exit, Cancel };
+enum class Action { Play, Install, Switch, Ios, Ipa, DataFiles, Sync, Update, Exit, Cancel, Toggle, Save, Close };
 
 struct Button
 {
@@ -527,6 +531,7 @@ struct Button
     const int* pBitmaps;   // the original's normal, faded and boxed bitmaps, or null to draw kLabel
     SDL_Rect kRect;        // logical 640x480 coordinates
     bool bEnabled = true;
+    int iIndex = -1;       // Toggle: the plugin's place in the list
 };
 
 class Launcher
@@ -591,6 +596,7 @@ public:
     }
 
     void StartInstall(const std::string& akInstaller) { BeginInstall(akInstaller); }
+    void OpenDataFiles() { Activate({Action::DataFiles, "", nullptr, {0, 0, 0, 0}}); }
 
     // The dialog until there is a game or OblivionLauncher.exe's art, then the launcher (on a plain frame when the
     // game came without that file).
@@ -631,6 +637,14 @@ public:
         }
         else if (Busy())
             kButtons.push_back({Action::Cancel, "Cancel", nullptr, {kColumnX, kRowY[2] + 40, 250, 40}, CanCancel()});
+        else if (bDataFiles)
+        {
+            for (int i = iTop; i < (int)kPlugins.size() && i < iTop + kListRows; ++i)
+                kButtons.push_back({Action::Toggle, kPlugins[i].kName, nullptr,
+                                    {kColumnX, kListY + (i - iTop) * kListRowH, 250, kListRowH}, true, i});
+            kButtons.push_back({Action::Save, "OK", nullptr, {kColumnX, kListButtonsY, 120, 34}, true});
+            kButtons.push_back({Action::Close, "Cancel", nullptr, {kColumnX + 130, kListButtonsY, 120, 34}, true});
+        }
         else
         {
             bool bGame = gog::IsGameFolder(kGame);
@@ -640,9 +654,12 @@ public:
             std::vector<Row> kRows = {{Action::Install, bGame ? "Reinstall from GOG" : "Install from GOG", bFree},
                                       {Action::Switch, "Install to Switch", bGame && bFree}};
 #ifdef __APPLE__
-            // Only a Mac with Xcode can sign and install on an iPhone or iPad.
+            // Only a Mac with Xcode can sign and install on an iPhone or iPad (it can make the .ipa too).
             kRows.push_back({Action::Ios, "Install to iPhone/iPad", bGame && bFree});
+#else
+            kRows.push_back({Action::Ipa, "Make an iPhone/iPad .ipa", bGame && bFree});
 #endif
+            kRows.push_back({Action::DataFiles, "Data Files", bGame && bFree});
             kRows.push_back({Action::Sync, "Sync my saves", bGame && bFree});
             kRows.push_back({Action::Update, "Update viblivion", bFree && !ve::Platform().empty()});
             const int iStep = (kExitRowY - kTextRowY) / (int)kRows.size();
@@ -669,6 +686,8 @@ public:
                 DrawPlainFrame();
             if (Busy())
                 DrawProgress(427, kRowY[0] - 8, 427 - kRibbonWidth / 2, kRowY[1] - 10);
+            else if (bDataFiles)
+                DrawDataFiles();
             else
             {
                 // One line under the menu: what just happened, else the viblivion version.
@@ -754,6 +773,10 @@ public:
                 if (int i = HitButton(e.button.x, e.button.y); i >= 0)
                     Activate(kButtons[i]);
             break;
+        case SDL_MOUSEWHEEL:
+            if (bDataFiles && e.wheel.y)
+                Scroll(e.wheel.y > 0 ? -1 : 1);
+            break;
         case SDL_KEYDOWN:
             switch (e.key.keysym.sym)
             {
@@ -811,7 +834,7 @@ private:
     int iSelected = 0;
     State eState = State::Menu;
     int iShownWidth = 0, iShownHeight = 0;
-    enum class Job { Gog, Update, Switch, Ios, Sync, Launcher } eJob = Job::Gog;
+    enum class Job { Gog, Update, Switch, Ios, Ipa, Sync, Launcher } eJob = Job::Gog;
     // The launcher's own update check (Start): its thread, the latest release's tag once bSelfChecked, and whether
     // the player was asked.
     std::thread kSelfCheck;
@@ -821,6 +844,10 @@ private:
     bool bSelfOffered = false;
     std::string kSyncReport;   // what Sync my saves did
     std::string kIosTag;   // the iOS build Install to iPhone put on the device
+    std::string kIpa;      // the .ipa Make an iPhone/iPad .ipa wrote
+    bool bDataFiles = false;           // the Data Files list is up
+    std::vector<ve::Plugin> kPlugins;  // ...its plugins, as the player is setting them
+    int iTop = 0;                      // ...the first one shown
     bool bIosKeptGame = false;   // ...as an update: the game was there already
     std::string kStatus, kWarning;   // the viblivion version line; the Switch copy's warning
     bool bUpdated = false, bLaidOutBusy = false, bHaveGame = false, bUpdateShown = false;
@@ -1021,8 +1048,61 @@ private:
         Fill({r.x + 1, r.y, r.w - 2, 1}, {147, 124, 93, 255});
     }
 
+    static bool IsMainMaster(const std::string& akName)
+    {
+        std::string k = akName;
+        std::transform(k.begin(), k.end(), k.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+        return k == "oblivion.esm";   // the game itself: always on
+    }
+
+    void CloseDataFiles()
+    {
+        bDataFiles = false;
+        kPlugins.clear();
+        Layout();
+        iSelected = FirstEnabled(0, 1);
+        for (size_t i = 0; i < kButtons.size(); ++i)   // back on Data Files in the menu
+            if (kButtons[i].eAction == Action::DataFiles)
+                iSelected = (int)i;
+    }
+
+    // Data Files, as the original launcher's: each plugin in load order with a box that says whether it loads.
+    void DrawDataFiles()
+    {
+        DrawText("Data Files", 24, kInk, 427, kListY - 44, true);
+        if (kPlugins.empty())
+        {
+            DrawText("No plugins in Data.", 15, kFaded, 427, kListY + 20, true);
+            return;
+        }
+        if ((int)kPlugins.size() > kListRows)
+        {
+            char ac[48];
+            snprintf(ac, sizeof(ac), "%d-%d of %d", iTop + 1, std::min((int)kPlugins.size(), iTop + kListRows),
+                     (int)kPlugins.size());
+            DrawText(ac, 12, kFaded, 427, kListY - 16, true);
+        }
+    }
+
+    void DrawToggle(const Button& b, bool abSelected)
+    {
+        const ve::Plugin& p = kPlugins[b.iIndex];
+        SDL_Rect r = b.kRect;
+        if (abSelected)   // the original's boxed look
+            DrawBox(r.x + r.w / 2, r.y + r.h / 2, r.w, r.h);
+        SDL_Rect kBox = {r.x + 6, r.y + (r.h - 12) / 2, 12, 12};
+        Fill(kBox, kInk);
+        Fill({kBox.x + 1, kBox.y + 1, kBox.w - 2, kBox.h - 2}, kParchment);
+        if (p.bActive)
+            Fill({kBox.x + 3, kBox.y + 3, kBox.w - 6, kBox.h - 6}, IsMainMaster(p.kName) ? kFaded : kInk);
+        std::string kName = p.kName.size() > 28 ? p.kName.substr(0, 26) + "..." : p.kName;
+        DrawText(kName, 15, p.bActive ? kInk : kFaded, r.x + 26, r.y + 1, false);
+    }
+
     void DrawButton(const Button& b, bool abSelected)
     {
+        if (b.eAction == Action::Toggle)
+            return DrawToggle(b, abSelected);
         const bool bBoxed = abSelected && b.bEnabled;
         if (b.pBitmaps)
         {
@@ -1119,7 +1199,39 @@ private:
         return 0;
     }
 
-    void Move(int iStep) { iSelected = FirstEnabled(iSelected + iStep, iStep); }
+    void Move(int iStep)
+    {
+        // In Data Files, past the first or last row shown the list scrolls.
+        if (bDataFiles && iSelected >= 0 && iSelected < (int)kButtons.size() &&
+            kButtons[iSelected].eAction == Action::Toggle)
+        {
+            int i = kButtons[iSelected].iIndex + iStep;
+            if (i >= 0 && i < (int)kPlugins.size() && (i < iTop || i >= iTop + kListRows))
+            {
+                Scroll(iStep);
+                for (size_t b = 0; b < kButtons.size(); ++b)
+                    if (kButtons[b].iIndex == i)
+                        iSelected = (int)b;
+                return;
+            }
+        }
+        iSelected = FirstEnabled(iSelected + iStep, iStep);
+    }
+
+    void Scroll(int iStep)
+    {
+        int iMax = std::max(0, (int)kPlugins.size() - kListRows);
+        int iNew = std::min(iMax, std::max(0, iTop + iStep));
+        if (iNew == iTop)
+            return;
+        int iWas = iSelected < (int)kButtons.size() ? kButtons[iSelected].iIndex : -1;
+        iTop = iNew;
+        Layout();
+        if (iWas >= 0)   // the same plugin stays picked while it is in view
+            for (size_t b = 0; b < kButtons.size(); ++b)
+                if (kButtons[b].iIndex == iWas)
+                    iSelected = (int)b;
+    }
     void ActivateSelected()
     {
         if (iSelected >= 0 && iSelected < (int)kButtons.size() && kButtons[iSelected].bEnabled)
@@ -1129,6 +1241,8 @@ private:
     {
         if (Busy())
             Activate(kButtons[0]);
+        else if (bDataFiles)
+            CloseDataFiles();
         else
             bQuit = true;
     }
@@ -1159,6 +1273,40 @@ private:
             break;
         case Action::Ios:
             BeginIos();
+            break;
+        case Action::Ipa:
+            BeginIpa();
+            break;
+        case Action::DataFiles:
+            kNote.clear();
+            kPlugins = ve::ListPlugins(kGame);
+            iTop = 0;
+            bDataFiles = true;
+            Layout();
+            iSelected = 0;
+            break;
+        case Action::Toggle:
+            if (b.iIndex >= 0 && b.iIndex < (int)kPlugins.size() && !IsMainMaster(kPlugins[b.iIndex].kName))
+                kPlugins[b.iIndex].bActive = !kPlugins[b.iIndex].bActive;
+            break;
+        case Action::Save:
+            try
+            {
+                ve::SavePlugins(kGame, kPlugins);
+                int n = 0;
+                for (const ve::Plugin& p : kPlugins)
+                    n += p.bActive;
+                kNote = "Data Files saved: " + std::to_string(n) + " on.";
+            }
+            catch (const std::exception& e)
+            {
+                SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Data Files", e.what(), pWindow);
+                break;
+            }
+            CloseDataFiles();
+            break;
+        case Action::Close:
+            CloseDataFiles();
             break;
         case Action::Sync:
             kNote.clear();
@@ -1217,6 +1365,22 @@ private:
             {
                 kNote = "Saves synced.";
                 SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "Sync my saves", kSyncReport.c_str(), pWindow);
+            }
+            return;
+        }
+        if (eJob == Job::Ipa)
+        {
+            if (bCancelled)
+                kNote = "Cancelled.";
+            else if (!kError.empty())
+                SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Make an iPhone/iPad .ipa", kError.c_str(), pWindow);
+            else
+            {
+                kNote = "The .ipa is in the game folder.";
+                std::string kMsg = "Made " + kIpa + ".\n\nSign and install it with a sideloading tool (Sideloadly, "
+                                   "AltStore and others) from any computer. The game is inside the app, so there's "
+                                   "nothing to copy afterwards; your saves and settings stay in its Documents folder.";
+                SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "Make an iPhone/iPad .ipa", kMsg.c_str(), pWindow);
             }
             return;
         }
@@ -1334,23 +1498,49 @@ private:
     {
 #ifdef __APPLE__
         const SDL_MessageBoxButtonData kChoice[] = {{SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "Cancel"},
+                                                    {0, 2, "Make an .ipa"},
                                                     {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 1, "Install"}};
         const char kMsg[] = "Install Oblivion on your iPhone or iPad? Connect it with a cable and unlock it.\n\n"
                             "It downloads viblivion's latest iOS build, signs it with your Apple ID's developer "
                             "profile (Xcode, signed in to your account) and copies the game to the device (about "
                             "5.5 GB). Already there? Then it only updates the app, and the game files and saves "
-                            "there stay.";
-        SDL_MessageBoxData kData = {SDL_MESSAGEBOX_INFORMATION, pWindow, "Install to iPhone/iPad", kMsg, 2, kChoice,
+                            "there stay.\n\nOr make an .ipa with the game inside, for a sideloading tool.";
+        SDL_MessageBoxData kData = {SDL_MESSAGEBOX_INFORMATION, pWindow, "Install to iPhone/iPad", kMsg, 3, kChoice,
                                     nullptr};
         int iPressed = 0;
-        if (SDL_ShowMessageBox(&kData, &iPressed) || iPressed != 1)
+        if (SDL_ShowMessageBox(&kData, &iPressed) || iPressed == 0)
             return;
+        if (iPressed == 2)
+            return StartIpa();
         std::string kDevice;
         if (!PickIosDevice(kDevice))
             return;
         kNote.clear();
         StartJob(Job::Ios, [this, kDevice] { kIosTag = ve::InstallToIos(kGame, kJob, kDevice, &bIosKeptGame); });
 #endif
+    }
+
+    // Make an iPhone/iPad .ipa: asks first, as it writes about 5.5 GB.
+    void BeginIpa()
+    {
+        const SDL_MessageBoxButtonData kChoice[] = {{SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "Cancel"},
+                                                    {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 1, "Make"}};
+        const char kMsg[] = "Make an .ipa of Oblivion for your iPhone or iPad?\n\nIt downloads viblivion's latest "
+                            "iOS build and puts this game inside the app (about 5.5 GB, written to the game folder). "
+                            "Sign and install it with a sideloading tool such as Sideloadly or AltStore; no Mac or "
+                            "Xcode needed.";
+        SDL_MessageBoxData kData = {SDL_MESSAGEBOX_INFORMATION, pWindow, "Make an iPhone/iPad .ipa", kMsg, 2, kChoice,
+                                    nullptr};
+        int iPressed = 0;
+        if (SDL_ShowMessageBox(&kData, &iPressed) || iPressed != 1)
+            return;
+        StartIpa();
+    }
+
+    void StartIpa()
+    {
+        kNote.clear();
+        StartJob(Job::Ipa, [this] { kIpa = ve::MakeIosIpa(kGame, std::string(), kJob); });
     }
 
 #ifdef __APPLE__
@@ -1684,6 +1874,8 @@ int Render(const std::string& akOut)
         Launcher kLauncher(r, 1.f);
         g_bMute = true;
         kLauncher.Start(false);
+        if (const char* p = getenv("VE_RENDER_SCREEN"); p && !strcmp(p, "data-files"))   // the tests
+            kLauncher.OpenDataFiles();
         kLauncher.Draw();
         w = kLauncher.Width();
         h = kLauncher.Height();
@@ -1707,6 +1899,7 @@ int Usage()
                     "       ViblivionEverywhere --update | --update-launcher | --install setup_*.exe [--force] |\n"
                     "                           --check setup_*.exe |\n"
                     "                           --parts setup_*.exe | --to-switch CARD | --to-ios [--device UDID] | --sync-saves |\n"
+                    "                           --make-ipa [OUT.ipa] |\n"
                     "                           --render out.bmp  [--game DIR]\n");
     return 2;
 }
@@ -1749,7 +1942,7 @@ int main(int argc, char** argv)
             return Usage();
     }
     if (kInstaller.empty() && kMode != "--update" && kMode != "--to-ios" && kMode != "--sync-saves" &&
-        kMode != "--update-launcher")
+        kMode != "--update-launcher" && kMode != "--make-ipa")
         return Usage();
     if (kMode == "--render")
         return Render(kInstaller);
@@ -1787,6 +1980,9 @@ int main(int argc, char** argv)
                 printf("Oblivion (viblivion %s) is on your device. The first time, trust your developer certificate "
                        "there (Settings, General, VPN & Device Management).\n", kTag.c_str());
         }
+        else if (kMode == "--make-ipa")
+            printf("Made %s. Sign and install it with a sideloading tool (Sideloadly, AltStore and others).\n",
+                   ve::MakeIosIpa(kDest, kInstaller, kJob).c_str());
         else if (kMode == "--to-switch")
         {
             std::string kWarning = ve::InstallToSwitch(kDest, kInstaller, kJob);

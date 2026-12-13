@@ -587,10 +587,15 @@ std::string InstallToSwitch(const std::string& akGame, const std::string& akCard
         });
     }
 
-    // 3. The load order (turns the DLCs on) and the default ini the Switch build starts its own from.
+    // 3. The load order (turns the DLCs on, and the mods Data Files turned on), with \n line ends, and the default
+    // ini the Switch build starts its own from.
     std::string kPlugins = gog::PluginsFile(akGame);
-    if (!kPlugins.empty() && gog::Child(kHome.string(), "Plugins.txt").empty())
-        CopyFile(kPlugins, (kHome / "Plugins.txt").string(), akJob, nullptr);
+    if (!kPlugins.empty())
+    {
+        std::string kTo = gog::Child(kHome.string(), "Plugins.txt");
+        std::ofstream(fs::u8path(kTo.empty() ? (kHome / "Plugins.txt").u8string() : kTo), std::ios::binary)
+            << UnixLines(ReadFile(kPlugins));
+    }
     std::string kDefault = gog::Child(akGame, "Oblivion_default.ini");
     if (!kDefault.empty() && gog::Child(kHome.string(), "Oblivion_default.ini").empty())
         CopyFile(kDefault, (kHome / "Oblivion_default.ini").string(), akJob, nullptr);
@@ -604,6 +609,33 @@ std::string InstallToSwitch(const std::string& akGame, const std::string& akCard
               (uiKept ? ", kept " + std::to_string(uiKept) + " already on the card" : std::string()));
     return kWarning;
 }
+
+namespace
+{
+    std::string LowerCase(std::string k)
+    {
+        std::transform(k.begin(), k.end(), k.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+        return k;
+    }
+
+    bool EndsWith(const std::string& akLower, const char* apEnd)
+    {
+        size_t n = strlen(apEnd);
+        return akLower.size() > n && akLower.compare(akLower.size() - n, n, apEnd) == 0;
+    }
+
+    // The game's Plugins.txt in a temporary copy with \n line ends, for a device (empty when there is none).
+    std::string UnixPluginsCopy(const std::string& akGame, const std::string& akDir)
+    {
+        std::string kPlugins = gog::PluginsFile(akGame);
+        if (kPlugins.empty())
+            return std::string();
+        std::string kOut = akDir + "/Plugins.txt";
+        std::ofstream(fs::u8path(kOut), std::ios::binary) << UnixLines(ReadFile(kPlugins));
+        return kOut;
+    }
+}
+
 
 #ifdef __APPLE__
 extern "C" const unsigned char kInstallIosScript[];
@@ -700,8 +732,7 @@ std::string InstallToIos(const std::string& akGame, gog::Job& akJob, const std::
         kArgs.push_back("--device");
         kArgs.push_back(akDevice);
     }
-    std::string kPlugins = gog::PluginsFile(akGame);
-    if (!kPlugins.empty() && fs::exists(fs::u8path(kPlugins), ec))
+    if (std::string kPlugins = UnixPluginsCopy(akGame, kWork.kPath); !kPlugins.empty())
     {
         kArgs.push_back("--plugins");
         kArgs.push_back(kPlugins);
@@ -716,6 +747,220 @@ std::string InstallToIos(const std::string& akGame, gog::Job& akJob, const std::
         *apKeptGame = kLast.compare(0, 6, "KEPT: ") == 0;
     return r.kTag;
 #endif
+}
+
+
+std::string UnixLines(const std::string& akText)
+{
+    std::string k;
+    k.reserve(akText.size());
+    for (size_t i = 0; i < akText.size(); ++i)
+        if (akText[i] != '\r')
+            k += akText[i];
+        else if (i + 1 >= akText.size() || akText[i + 1] != '\n')
+            k += '\n';   // an old Mac's lone \r
+    return k;
+}
+
+std::vector<Plugin> ListPlugins(const std::string& akGame)
+{
+    struct Found
+    {
+        Plugin k;
+        fs::file_time_type kTime;
+    };
+    std::vector<Found> kFound;
+    std::error_code ec;
+    std::string kData = gog::Child(akGame, "Data");
+    for (const fs::directory_entry& e : fs::directory_iterator(fs::u8path(kData), ec))
+    {
+        if (!e.is_regular_file(ec))
+            continue;
+        std::string kName = e.path().filename().u8string(), kLower = LowerCase(kName);
+        if (!EndsWith(kLower, ".esm") && !EndsWith(kLower, ".esp"))
+            continue;
+        Found f;
+        f.k.kName = kName;
+        f.k.bMaster = EndsWith(kLower, ".esm");
+        f.kTime = e.last_write_time(ec);
+        kFound.push_back(f);
+    }
+    // The game loads masters first, each kind by date; Oblivion.esm always comes first.
+    std::sort(kFound.begin(), kFound.end(), [](const Found& a, const Found& b) {
+        bool bA = LowerCase(a.k.kName) == "oblivion.esm", bB = LowerCase(b.k.kName) == "oblivion.esm";
+        if (bA != bB)
+            return bA;
+        if (a.k.bMaster != b.k.bMaster)
+            return a.k.bMaster;
+        if (a.kTime != b.kTime)
+            return a.kTime < b.kTime;
+        return LowerCase(a.k.kName) < LowerCase(b.k.kName);
+    });
+    std::set<std::string> kOn;
+    std::istringstream kText(UnixLines(ReadFile(gog::PluginsFile(akGame))));
+    for (std::string kLine; std::getline(kText, kLine);)
+    {
+        while (!kLine.empty() && isspace((unsigned char)kLine.back()))
+            kLine.pop_back();
+        if (!kLine.empty() && kLine[0] != '#')
+            kOn.insert(LowerCase(kLine));
+    }
+    std::vector<Plugin> kOut;
+    for (Found& f : kFound)
+    {
+        f.k.bActive = kOn.count(LowerCase(f.k.kName)) != 0;
+        kOut.push_back(f.k);
+    }
+    return kOut;
+}
+
+void SavePlugins(const std::string& akGame, const std::vector<Plugin>& akPlugins)
+{
+    std::string kPath = gog::PluginsFileToWrite(akGame);
+    if (kPath.empty())
+        throw Failure("Can't tell where the game keeps Plugins.txt.");
+    std::error_code ec;
+    fs::create_directories(fs::u8path(kPath).parent_path(), ec);
+    std::string kText = "# This file is used to tell Oblivion which data files to load.\n";
+    for (const Plugin& p : akPlugins)
+        if (p.bActive)
+            kText += p.kName + "\n";
+    std::string kPart = kPath + ".part";
+    {
+        std::ofstream f(fs::u8path(kPart), std::ios::binary | std::ios::trunc);
+        f << kText;
+        f.close();
+        if (!f)
+            throw Failure("Can't write " + kPath);
+    }
+    fs::remove(fs::u8path(kPath), ec);
+    fs::rename(fs::u8path(kPart), fs::u8path(kPath), ec);
+    if (ec)
+        throw Failure("Can't write " + kPath + ": " + ec.message());
+}
+
+std::string MakeIosIpa(const std::string& akGame, const std::string& akOut, gog::Job& akJob)
+{
+    if (!gog::IsGameFolder(akGame))
+        throw Failure("There's no game here to put in the app yet: install it first.");
+    // The zip tool first, so a missing one is said before a 5 GB copy.
+    std::string kZip, kTar, kPython;
+#ifdef _WIN32
+    kTar = gog::FindTool("tar");   // Windows' bsdtar writes zips
+#else
+    kZip = gog::FindTool("zip");
+#endif
+    if (kZip.empty() && kTar.empty())
+        kPython = gog::FindTool("python3");
+    if (kZip.empty() && kTar.empty() && kPython.empty())
+        throw Failure("Making the .ipa needs zip (sudo apt install zip, or brew install zip), which isn't installed.");
+    akJob.fProgress = -1.f;
+    akJob.SetStage("Checking for the latest viblivion for iOS...");
+    const char* pUrl = getenv("VIBLIVION_IOS_RELEASES_URL");
+    Release r;
+    try
+    {
+        r = Latest("-ios.ipa", akJob, pUrl && *pUrl ? pUrl : kIosReleases);
+    }
+    catch (const Failure& e)
+    {
+        if (akJob.bCancel)
+            throw;
+        throw Failure(std::string("No iOS build of viblivion to download (") + e.what() + ").");
+    }
+    std::string kOut = akOut;
+    if (kOut.empty())
+        kOut = akGame + "/Oblivion-" + r.kTag + "-ios.ipa";
+    std::error_code ec;
+    fs::path kOutPath = fs::absolute(fs::u8path(kOut), ec);
+    // Beside the game, so the game's files go in as hard links (no copy) where the file system allows.
+    gog::WorkFolder kWork(akGame, ".viblivion-ipa-");
+    std::string kDownload = kWork.kPath + "/download.zip";
+    Download(r, "viblivion for iOS", kDownload, akJob);
+    akJob.fProgress = -1.f;
+    akJob.SetStage("Unpacking viblivion for iOS...");
+    std::string kOpen = kWork.kPath + "/open";
+    fs::create_directories(fs::u8path(kOpen));
+    Extract(kDownload, kOpen, akJob);
+    fs::remove(fs::u8path(kDownload), ec);
+    std::string kApp;
+    for (const fs::directory_entry& e : fs::directory_iterator(fs::u8path(gog::Child(kOpen, "Payload")), ec))
+        if (e.path().extension() == ".app")
+            kApp = e.path().u8string();
+    if (kApp.empty())
+        throw Failure("The download " + r.kName + " holds no app.");
+
+    // The game into Oblivion.app/Game.
+    fs::path kGameIn = fs::u8path(kApp) / "Game";
+    std::string kData = gog::Child(akGame, "Data");
+    std::vector<std::pair<fs::path, unsigned long long>> kFiles = Files(kData);
+    unsigned long long uiAll = 0, uiDone = 0;
+    for (const auto& f : kFiles)
+        uiAll += f.second;
+    akJob.bLong = true;
+    for (const auto& f : kFiles)
+    {
+        if (akJob.bCancel)
+            throw Failure("Cancelled");
+        fs::path d = kGameIn / "Data" / f.first;
+        fs::create_directories(d.parent_path(), ec);
+        fs::create_hard_link(fs::path(fs::u8path(kData)) / f.first, d, ec);
+        if (ec)
+            CopyFile((fs::path(fs::u8path(kData)) / f.first).u8string(), d.u8string(), akJob, nullptr);
+        uiDone += f.second;
+        akJob.fProgress = uiAll ? std::min(0.5f, (float)(0.5 * uiDone / uiAll)) : 0.5f;
+        akJob.SetStage("Putting the game in the app... " + gog::Gb(uiDone) + " of " + gog::Gb(uiAll));
+    }
+    if (std::string k = gog::Child(akGame, "Oblivion_default.ini"); !k.empty())
+        CopyFile(k, (kGameIn / "Oblivion_default.ini").u8string(), akJob, nullptr);
+    UnixPluginsCopy(akGame, kGameIn.u8string());
+
+    // Zipped back up, stored (the game's archives are compressed already). The progress is the .ipa's size so far.
+    std::string kPart = kOutPath.u8string() + ".part";
+    fs::remove(fs::u8path(kPart), ec);
+    // Payload/ at the zip's root: zip takes paths from the folder it runs in (a shell goes there first), tar from -C,
+    // Python's zipfile names a folder by its last part.
+    std::vector<std::string> kArgs;
+    if (!kZip.empty())
+        kArgs = {"/bin/sh", "-c", "cd \"$1\" && shift && exec \"$@\"", "sh", kOpen, kZip, "-0", "-r", "-y", "-q", kPart,
+                 "Payload"};
+    else if (!kTar.empty())
+        kArgs = {kTar, "--format", "zip", "--options", "zip:compression=store", "-cf", kPart, "-C", kOpen, "Payload"};
+    else
+        kArgs = {kPython, "-I", "-m", "zipfile", "-c", kPart, kOpen + "/Payload"};
+    akJob.SetStage("Making the .ipa...");
+    std::atomic<bool> bDone{false};
+    std::thread kWatch([&] {
+        while (!bDone)
+        {
+            std::error_code e2;
+            unsigned long long n = fs::file_size(fs::u8path(kPart), e2);
+            if (!e2 && uiAll)
+            {
+                akJob.fProgress = std::min(0.99f, 0.5f + (float)(0.5 * n / uiAll));
+                akJob.SetStage("Making the .ipa... " + gog::Gb(n));
+            }
+            for (int i = 0; i < 3 && !bDone; ++i)
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+    });
+    std::string kLast;
+    int iCode = gog::RunTool(kArgs, akJob, [&](const std::string& s) { kLast = s; });
+    bDone = true;
+    kWatch.join();
+    if (akJob.bCancel || iCode)
+    {
+        fs::remove(fs::u8path(kPart), ec);
+        throw Failure(akJob.bCancel ? std::string("Cancelled")
+                                    : "Making the .ipa failed" + (kLast.empty() ? std::string() : ": " + kLast));
+    }
+    fs::remove(kOutPath, ec);
+    fs::rename(fs::u8path(kPart), kOutPath, ec);
+    if (ec)
+        throw Failure("Can't write " + kOutPath.u8string() + ": " + ec.message());
+    akJob.fProgress = 1.f;
+    akJob.Log("Made " + kOutPath.u8string() + " (" + gog::Gb(fs::file_size(kOutPath, ec)) + ")");
+    return kOutPath.u8string();
 }
 
 

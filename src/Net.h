@@ -29,6 +29,25 @@ namespace ve
     // The iPhones and iPads connected over USB and paired with this Mac, as UDID and name; empty elsewhere.
     std::vector<std::pair<std::string, std::string>> IosDevices(gog::Job& akJob);
 
+    // Make an iPhone/iPad .ipa (any computer): viblivion's latest iOS build with akGame's game inside the app
+    // (Data, Oblivion_default.ini and Plugins.txt in Oblivion.app/Game), for any sideloading tool to sign and install.
+    // Written to akOut, or to akGame/Oblivion-<version>-ios.ipa when akOut is empty. Returns the file. Throws
+    // gog::Failure.
+    std::string MakeIosIpa(const std::string& akGame, const std::string& akOut, gog::Job& akJob);
+
+    // Data Files: the plugins in akGame/Data (.esm masters first, then .esp, each by date, as the game loads them) and
+    // whether Plugins.txt turns each on.
+    struct Plugin
+    {
+        std::string kName;
+        bool bMaster = false, bActive = false;
+    };
+    std::vector<Plugin> ListPlugins(const std::string& akGame);
+    // Writes Plugins.txt with the active ones of akPlugins, in that order. Throws gog::Failure.
+    void SavePlugins(const std::string& akGame, const std::vector<Plugin>& akPlugins);
+    // akText with every line ending in \n alone: the game outside Windows reads a \r left on as part of the name.
+    std::string UnixLines(const std::string& akText);
+
     // Sync my saves: the game's saves here, on any connected Switch SD card (a mounted drive with switch/oblivion)
     // and on a connected iPhone or iPad (macOS with Xcode), made the same both ways. Each save goes where it is
     // missing; where copies differ the newest wins, a save with its OBSE co-save as one. Nothing is deleted, and a

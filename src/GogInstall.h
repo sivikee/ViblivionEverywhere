@@ -85,6 +85,8 @@ namespace gog
     std::string UserFolder(const std::string& akGame);
     // The game's Plugins.txt (its load order), where the port reads it; empty when there is none.
     std::string PluginsFile(const std::string& akGame);
+    // Where the game's Plugins.txt is, or goes when there is none yet (Data Files writes it); empty when unknown.
+    std::string PluginsFileToWrite(const std::string& akGame);
     std::string Gb(unsigned long long uiBytes);
     unsigned long long FolderSize(const std::string& akDir);
 
