@@ -24,7 +24,7 @@ game art is included.
   build it downloads is theirs, from their releases.
 - **[tes4decomp-public](https://github.com/SurDno/tes4decomp-public)** by **SurDno**: the source reconstruction of
   Oblivion that viblivion is built on. All decompilation credit goes to that project.
-- **ViblivionEverywhere** and viblivion's **[iOS port](https://github.com/sivikee/viblivion/tree/ios)** by
+- **ViblivionEverywhere** and **[viblivion-mobile](https://github.com/sivikee/viblivion-mobile)**, viblivion's iOS port, by
   **sivikee**, made together with Claude.
 - [Uncial Antiqua](https://github.com/google/fonts/tree/main/ofl/uncialantiqua) (SIL Open Font License) for the
   labels the original launcher has no art for, [stb_truetype](https://github.com/nothings/stb) to draw them, and
@@ -63,8 +63,8 @@ launcher is downloaded, put in place of this one and started.
 - **Install to iPhone/iPad** (a Mac with [Xcode](https://apps.apple.com/app/xcode/id497799835), signed in to your
   Apple ID; the button shows only on a Mac). Connect the device with a cable and unlock it; with more than one
   connected, it asks which one. It downloads the latest iOS build of viblivion (the
-  [iOS port](https://github.com/sivikee/viblivion/tree/ios), published in
-  [its releases](https://github.com/sivikee/viblivion/releases)), signs it with your own developer profile,
+  iOS port, [viblivion-mobile](https://github.com/sivikee/viblivion-mobile), published in
+  [its releases](https://github.com/sivikee/viblivion-mobile/releases)), signs it with your own developer profile,
   installs it, and copies Data, `Oblivion_default.ini` and `Plugins.txt` into the app. Run it again for a new iOS
   build: with the game already on the device, it only updates the app and keeps the game files and saves there. The first time, trust your
   developer certificate on the device (Settings, General, VPN & Device Management) and turn on Developer Mode if it
