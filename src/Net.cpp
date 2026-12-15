@@ -42,7 +42,7 @@ namespace
 {
     const char kReleases[] = "https://api.github.com/repos/new-coke/viblivion/releases/latest";
     // viblivion has no iOS release of its own yet: the fork that carries the iOS port publishes it.
-    const char kIosReleases[] = "https://api.github.com/repos/sivikee/viblivion/releases/latest";
+    const char kIosReleases[] = "https://api.github.com/repos/sivikee/viblivion-mobile/releases/latest";
     // The launcher's own releases (VE_LAUNCHER_RELEASES_URL replaces it: the tests).
     const char kLauncherReleases[] = "https://api.github.com/repos/sivikee/ViblivionEverywhere/releases/latest";
     const char kVersionFile[] = ".viblivion-version";
