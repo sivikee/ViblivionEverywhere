@@ -971,11 +971,14 @@ std::string MakeIosIpa(const std::string& akGame, const std::string& akOut, gog:
 
 std::string LocalSavesFolder(const std::string& akGame)
 {
+    if (const char* p = getenv("VE_SAVES_DIR"))   // the tests
+        return p;
 #ifdef _WIN32
-    // The Windows build keeps the original game's place: Documents\My Games\Oblivion.
-    char ac[MAX_PATH];
-    if (SUCCEEDED(SHGetFolderPathA(nullptr, CSIDL_PERSONAL, nullptr, 0, ac)))
-        return std::string(ac) + "\\My Games\\Oblivion\\Saves";
+    // The Windows build keeps the original game's place: Documents\My Games\Oblivion. UTF-8, as every path here: a
+    // user name may have accents.
+    wchar_t aw[MAX_PATH];
+    if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_PERSONAL, nullptr, 0, aw)))
+        return fs::path(aw).u8string() + "\\My Games\\Oblivion\\Saves";
     return std::string();
 #else
     // bUseMyGamesDirectory=0 in the game folder's own Oblivion.ini keeps everything there (as on the Switch).
@@ -1067,8 +1070,15 @@ namespace
     std::string Stem(const std::string& akName) { return akName.substr(0, akName.find_last_of('.')); }
 }
 
+std::timed_mutex& SavesLock()
+{
+    static std::timed_mutex s_k;
+    return s_k;
+}
+
 std::string SyncSaves(const std::string& akGame, gog::Job& akJob)
 {
+    std::lock_guard<std::timed_mutex> kSavesHeld(SavesLock());
     akJob.fProgress = -1.f;
     akJob.SetStage("Looking for your saves...");
     std::vector<SavePlace> kPlaces;

@@ -6,6 +6,7 @@
 
 #include "GogInstall.h"
 
+#include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
@@ -55,6 +56,8 @@ namespace ve
     std::string SyncSaves(const std::string& akGame, gog::Job& akJob);
     // Where this computer's install keeps its saves.
     std::string LocalSavesFolder(const std::string& akGame);
+    // Held while files in that folder are replaced: by Sync my saves, and by the save server (SaveServer.h).
+    std::timed_mutex& SavesLock();
 
     // Brings viblivion in akGame to its latest release, downloading only when that is newer than what is there.
     // Returns the version akGame has after; *apUpdated says whether it downloaded. Throws gog::Failure.

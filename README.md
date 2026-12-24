@@ -87,6 +87,14 @@ launcher is downloaded, put in place of this one and started.
   Oblivion on it. Each save goes where it's missing; where copies differ, the newest wins (a save and its OBSE
   co-save move together). Nothing is deleted, and a save about to be replaced is first kept in the game's
   `SaveSyncBackup` folder.
+- **Save sync with viblivion-mobile**, over your Wi-Fi. While the launcher is open (Play closes it), it serves this
+  computer's saves on the local network. In viblivion-mobile, tap **Sync saves** in the main or pause menu: it finds the
+  launcher by itself. The first time, the launcher asks whether to allow that device; check that both show the same code.
+  The rules are Sync my saves': the newest copy of each save wins, nothing is deleted, and a replaced save is first kept
+  in `SaveSyncBackup`. Windows asks once whether ViblivionEverywhere may use the network: allow it on private networks
+  (your Wi-Fi must be set to Private there). A Linux firewall needs TCP 27416 and UDP 5353 open. The saves travel
+  unencrypted, so use it on a network you trust. The allowed devices are in the game folder's `SaveSync.txt`; remove a
+  line there to forget one. With `VIBLIVION_NO_SAVE_SERVER=1` in the environment the launcher doesn't serve.
 - **Play** starts viblivion's `Oblivion64` and closes the launcher.
 
 Before the game is installed it's a small dialog with Install from GOG and Exit. Once you pick the installer, it
@@ -103,6 +111,7 @@ ViblivionEverywhere --install setup_*.exe     install from GOG (--force replaces
 ViblivionEverywhere --check setup_*.exe       test a GOG download against its checksums
 ViblivionEverywhere --to-switch /path/to/card copy the game and the latest Switch build to an SD card
 ViblivionEverywhere --sync-saves              make the saves here, on a Switch card and on iPhones/iPads the same
+ViblivionEverywhere --serve-saves             only the save sync for viblivion-mobile, until Ctrl+C
 ViblivionEverywhere --to-ios [--device UDID]  sign and install the iOS build on the connected iPhone or iPad
                                               (the first one, without --device), and copy the game into it
                                               (macOS with Xcode)

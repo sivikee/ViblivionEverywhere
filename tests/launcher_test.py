@@ -6,7 +6,8 @@
 #   python3 -I tests/launcher_test.py [-v]      LAUNCHER=path/to/ViblivionEverywhere (default build/)
 #
 # With GOG_TEST_REAL_INNOEXTRACT=1 it also checks that the innoextract on PATH is 1.8 or newer.
-import io, json, os, pathlib, platform, re, shutil, struct, subprocess, sys, tarfile, tempfile, unittest, zipfile
+import http.client, io, json, os, pathlib, platform, re, shutil, socket, struct, subprocess, sys, tarfile, tempfile, time
+import unittest, zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WINDOWS = sys.platform == 'win32'
@@ -542,6 +543,139 @@ class Ipa(Releases):
         r = self.run_launcher('--make-ipa', '--game', os.path.join(self.tmp, 'empty'))
         self.assertEqual(r.returncode, 1)
         self.assertIn('install it first', r.stderr)
+
+
+class SaveServer(Base):
+    """--serve-saves, as viblivion-mobile talks to it."""
+    KEY = '0123456789abcdef' * 2
+    ESS = 'Save 12 - H\u00e9ro - Weye, Level 3.ess'
+
+    def setUp(self):
+        super().setUp()
+        self.saves = os.path.join(self.tmp, 'saves')
+        os.makedirs(self.saves)
+        write(os.path.join(self.dest, 'Data', 'Oblivion.esm'), 'esm')
+        self.env.update(VE_SAVES_DIR=self.saves, VE_SAVE_SERVER_PORT='0', VE_OWN_MDNS='1')
+        self.start()
+
+    def start(self):
+        self.server = subprocess.Popen([LAUNCHER, '--serve-saves', '--game', self.dest], env=self.env, text=True,
+                                       stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.port = int(re.search(r'on port (\d+)', self.server.stdout.readline()).group(1))
+
+    def stop(self):
+        self.server.kill()
+        self.server.communicate()
+
+    def tearDown(self):
+        self.stop()
+        super().tearDown()
+
+    def ask(self, method, path, body=None, key=KEY, **headers):
+        c = http.client.HTTPConnection('127.0.0.1', self.port, timeout=20)
+        h = {k.replace('_', '-'): v for k, v in headers.items()}
+        if key:
+            h['Authorization'] = 'Bearer ' + key
+        try:
+            c.request(method, path, body, h)
+            r = c.getresponse()
+            return r.status, r.read()
+        finally:
+            c.close()
+
+    def pair(self, answer='y'):
+        status, body = self.ask('POST', '/v1/pair', X_Device_Name='S%C3%A1ndor%0As%20phone')
+        self.assertEqual(status, 202)
+        code = re.fullmatch(rb'waiting (\d{4})\n', body).group(1).decode()
+        self.assertIn(f'(code {code})', self.server.stdout.readline())
+        self.server.stdin.write(answer + '\n')
+        self.server.stdin.flush()
+        self.server.stdout.readline()
+        return self.ask('POST', '/v1/pair')
+
+    @staticmethod
+    def url(name):
+        from urllib.parse import quote
+        return '/v1/saves/' + quote(name, safe='')
+
+    def test_a_device_must_be_allowed(self):
+        self.assertEqual(self.ask('GET', '/', key=None)[0], 200)
+        self.assertRegex(self.ask('GET', '/v1/info', key=None)[1], rb'^viblivion-save-sync 1\nid [0-9a-f]{32}\nname .+\n$')
+        for key in (None, 'short', self.KEY):
+            self.assertEqual(self.ask('GET', '/v1/saves', key=key)[0], 401)
+            self.assertEqual(self.ask('PUT', self.url('a.ess'), b'x', key=key, X_Save_Time='1')[0], 401)
+        self.assertEqual(self.pair('n')[0], 403)
+        self.assertEqual(self.ask('GET', '/v1/saves')[0], 401)
+        self.assertEqual(os.listdir(self.saves), [])
+
+    def test_allowed_once_is_remembered(self):
+        self.assertEqual(self.pair(), (200, b'allowed\n'))
+        self.stop()
+        self.start()
+        self.assertEqual(self.ask('POST', '/v1/pair'), (200, b'allowed\n'))
+        if not WINDOWS:
+            self.assertEqual(os.stat(os.path.join(self.dest, 'SaveSync.txt')).st_mode & 0o777, 0o600)
+
+    def test_saves_go_both_ways(self):
+        self.pair()
+        path = os.path.join(self.saves, self.ESS)
+        old, new = os.urandom(300000), os.urandom(5000000)
+        write(path, old, 'wb')
+        os.utime(path, (1700000000, 1700000000))
+        write(os.path.join(self.saves, 'notes.txt'), 'not a save')
+        self.assertEqual(self.ask('GET', '/v1/saves')[1].decode(), f'1700000000 300000 {self.ESS}\n')
+        self.assertEqual(self.ask('GET', self.url(self.ESS)), (200, old))
+        self.assertEqual(self.ask('PUT', self.url(self.ESS), new, X_Save_Time='1710000000')[0], 200)
+        self.assertEqual(read(path, 'rb'), new)
+        self.assertEqual(int(os.stat(path).st_mtime), 1710000000)
+        kept = list(pathlib.Path(self.dest, 'SaveSyncBackup').rglob('*.ess'))
+        self.assertEqual([k.read_bytes() for k in kept], [old])
+        self.assertEqual(sorted(os.listdir(self.saves)), sorted([self.ESS, 'notes.txt']))   # no .part left
+        self.ask('POST', '/v1/done', b'1 1')
+        self.assertIn('Saves synced with S\u00e1ndors phone.' if not WINDOWS else 'Saves synced with', self.server.stdout.readline())
+
+    def test_only_saves_and_only_there(self):
+        self.pair()
+        for name in ('../x.ess', '..\\x.ess', 'C:x.ess', 'x.exe', '.ess', '.x.ess', 'a\nb.ess', '/etc/x.ess'):
+            self.assertEqual(self.ask('PUT', self.url(name), b'x', X_Save_Time='1')[0], 400, name)
+        self.assertEqual(self.ask('GET', '/v1/saves/../../Data/Oblivion.esm')[0], 400)
+        self.assertEqual(self.ask('GET', self.url('none.ess'))[0], 404)
+        self.assertEqual(self.ask('PUT', self.url('a.ess'), b'x')[0], 400)   # no time
+        self.assertEqual(os.listdir(self.saves), [])
+
+    def test_a_cut_off_save_changes_nothing(self):
+        self.pair()
+        write(os.path.join(self.saves, 'a.ess'), 'whole')
+        with socket.create_connection(('127.0.0.1', self.port), 20) as s:
+            s.sendall(f'PUT /v1/saves/a.ess HTTP/1.1\r\nAuthorization: Bearer {self.KEY}\r\nX-Save-Time: 5\r\n'
+                      'Content-Length: 100\r\n\r\nhalf'.encode())
+            s.shutdown(socket.SHUT_WR)
+            self.assertIn(b' 400 ', s.recv(4096))
+        self.assertEqual(os.listdir(self.saves), ['a.ess'])
+        self.assertEqual(read(os.path.join(self.saves, 'a.ess')), 'whole')
+
+    def test_found_on_the_network(self):
+        """The launcher's own mDNS responder answers a plain query, as the Android app sends it."""
+        name = b''.join(bytes([len(p)]) + p for p in (b'_viblivion-save', b'_tcp', b'local')) + b'\0'
+        query = struct.pack('>6H', 77, 0, 1, 0, 0, 0) + name + struct.pack('>2H', 12, 1)
+        id = re.search(rb'id ([0-9a-f]+)', self.ask('GET', '/v1/info', key=None)[1]).group(1)
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.settimeout(1)
+            for _ in range(8):
+                try:
+                    s.sendto(query, ('224.0.0.251', 5353))
+                    end = time.time() + 1
+                    while time.time() < end:
+                        r = s.recv(9000)
+                        if b'id=' + id in r:   # another launcher may be on this network
+                            self.assertEqual(r[:2], b'\0\x4d')
+                            self.assertIn(struct.pack('>3H', 0, 0, self.port), r)
+                            return
+                except socket.timeout:
+                    pass
+                except OSError as e:
+                    self.skipTest(f'no multicast here: {e}')
+        self.fail('no answer')
 
 
 class Package(unittest.TestCase):
