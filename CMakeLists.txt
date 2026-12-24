@@ -38,7 +38,8 @@ if(NOT EXISTS ${IOS_SCRIPT_C} OR ${IOS_SCRIPT} IS_NEWER_THAN ${IOS_SCRIPT_C})
          "const unsigned int kInstallIosScriptSize = sizeof(kInstallIosScript);\n")
 endif()
 
-add_executable(ViblivionEverywhere src/Launcher.cpp src/GogInstall.cpp src/Net.cpp ${FONT_C} ${IOS_SCRIPT_C})
+add_executable(ViblivionEverywhere src/Launcher.cpp src/GogInstall.cpp src/Net.cpp src/SaveServer.cpp
+               src/Announce.cpp ${FONT_C} ${IOS_SCRIPT_C})
 # The release tag this build is for (the release workflow passes it); a build of one's own is "dev" and never offers to
 # update itself.
 set(VE_VERSION "dev" CACHE STRING "The launcher's version: its release tag")
@@ -50,7 +51,7 @@ if(WIN32)
     target_sources(ViblivionEverywhere PRIVATE src/ViblivionEverywhere.manifest)
     set_target_properties(ViblivionEverywhere PROPERTIES WIN32_EXECUTABLE ON)
     target_compile_definitions(ViblivionEverywhere PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
-    target_link_libraries(ViblivionEverywhere PRIVATE ole32 shell32 uuid)
+    target_link_libraries(ViblivionEverywhere PRIVATE ole32 shell32 uuid ws2_32 iphlpapi)
     if(MSVC)
         target_compile_options(ViblivionEverywhere PRIVATE /utf-8)
     endif()
@@ -77,6 +78,9 @@ else()
         target_include_directories(ViblivionEverywhere SYSTEM PRIVATE ${SDL2_INCLUDE_DIRS})
         target_link_libraries(ViblivionEverywhere PRIVATE ${SDL2_LIBRARIES})
     endif()
+endif()
+if(APPLE)   # the Mac's name, for save sync
+    target_link_libraries(ViblivionEverywhere PRIVATE "-framework SystemConfiguration" "-framework CoreFoundation")
 endif()
 if(NOT WIN32)
     find_package(Threads REQUIRED)

@@ -10,6 +10,8 @@
 //   ViblivionEverywhere --parts setup_*.exe    checks the .bin parts are beside it
 //   ViblivionEverywhere --to-switch CARD       copies the game and viblivion's latest Switch build to an SD card
 //   ViblivionEverywhere --sync-saves           makes the saves here, on a Switch card and on an iPhone/iPad the same
+//   ViblivionEverywhere --serve-saves          only the save sync server, until Ctrl+C: viblivion-mobile's Sync saves
+//                                              finds it on the network. The window runs it too.
 //   ViblivionEverywhere --to-ios [--device UDID]  signs and installs viblivion's iOS build on the connected iPhone or
 //                                              iPad (the first one, without --device) and copies the game into it
 //                                              (macOS with Xcode)
@@ -26,12 +28,14 @@
 // original has no bitmap for are drawn in Uncial Antiqua (tools/get_deps.py), embedded at build time.
 #include "GogInstall.h"
 #include "Net.h"
+#include "SaveServer.h"
 
 #include <SDL.h>
 
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <csignal>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -569,6 +573,23 @@ public:
     std::string kLaunch;   // Oblivion64 to start once the window is gone
     std::string kRelaunch;   // the launcher itself, just updated, to start once the window is gone
 
+    // Serves this computer's saves to viblivion-mobile while the launcher is open, once there is a game.
+    void ServeSaves()
+    {
+        if (pSaveServer || bNoSaveServer || !bHaveGame)
+            return;
+        try
+        {
+            pSaveServer.reset(new ve::SaveServer(kGame));
+            printf("save sync: on port %d\n", pSaveServer->Port());
+        }
+        catch (const std::exception& e)
+        {
+            bNoSaveServer = true;   // once is enough
+            printf("%s\n", e.what());
+        }
+    }
+
     // abUpdate: bring viblivion to its latest release now.
     void Start(bool abUpdate)
     {
@@ -695,6 +716,8 @@ public:
                     DrawText(kNote, 15, kInk, 427, kExitRowY + 46, true);
                 else if (std::string kLine = Checking() ? "Checking for the latest viblivion..." : kStatus; !kLine.empty())
                     DrawText(kLine, 13, kFaded, 427, kExitRowY + 48, true);
+                if (pSaveServer)
+                    DrawText("Save sync is on for viblivion-mobile", 12, kFaded, 427, kExitRowY + 66, true);
             }
             DrawText(kCredit, 13, kCreditInk, kWidth / 2, 386, true);
         }
@@ -715,6 +738,14 @@ public:
             LoadArt(kTemp);
             StartMusic(kTemp);
             Layout();
+        }
+        if (pSaveServer)
+        {
+            ve::SaveServer::Request kRequest;
+            if (eState == State::Menu && pSaveServer->TakeRequest(kRequest))
+                pSaveServer->Answer(kRequest.kKey, AskAllow(kRequest));
+            for (std::string k; pSaveServer->TakeNews(k);)
+                kNote = k;
         }
         if (bSelfChecked && !bSelfOffered && eState == State::Menu)
         {
@@ -839,6 +870,8 @@ private:
     // the player was asked.
     std::thread kSelfCheck;
     gog::Job kSelfJob;
+    std::unique_ptr<ve::SaveServer> pSaveServer;   // ServeSaves
+    bool bNoSaveServer = getenv("VIBLIVION_NO_SAVE_SERVER") != nullptr;
     std::atomic<bool> bSelfChecked{false};
     std::string kSelfLatest, kLauncherTag;
     bool bSelfOffered = false;
@@ -1452,6 +1485,20 @@ private:
         iSelected = FirstEnabled(0, 1);
     }
 
+    // A device asks to sync saves for the first time.
+    bool AskAllow(const ve::SaveServer::Request& akRequest)
+    {
+        const SDL_MessageBoxButtonData kChoice[] = {{SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "Don't allow"},
+                                                    {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 1, "Allow"}};
+        std::string kMsg = "\"" + akRequest.kName + "\" wants to sync its Oblivion saves with this computer.\n\nAllow it only "
+                           "if it's your device and shows the code " + akRequest.kCode + ". You won't be asked about it again.";
+        SDL_MessageBoxData kData = {SDL_MESSAGEBOX_INFORMATION, pWindow, "Sync saves", kMsg.c_str(), 2, kChoice, nullptr};
+        int iPressed = 0;
+        if (pWindow)
+            SDL_RaiseWindow(pWindow);
+        return !SDL_ShowMessageBox(&kData, &iPressed) && iPressed == 1;
+    }
+
     // A newer ViblivionEverywhere is out: update now (it restarts when done), or later.
     void OfferLauncherUpdate()
     {
@@ -1841,6 +1888,7 @@ int RunWindow(const std::string& akInstaller)
                 do
                     kLauncher.Event(e);
                 while (!kLauncher.bQuit && SDL_PollEvent(&e));
+            kLauncher.ServeSaves();
             kLauncher.Update();
             kLauncher.LoopMusic();
             kLauncher.Draw();
@@ -1876,6 +1924,8 @@ int Render(const std::string& akOut)
         kLauncher.Start(false);
         if (const char* p = getenv("VE_RENDER_SCREEN"); p && !strcmp(p, "data-files"))   // the tests
             kLauncher.OpenDataFiles();
+        else if (p && !strcmp(p, "save-sync"))
+            kLauncher.ServeSaves();
         kLauncher.Draw();
         w = kLauncher.Width();
         h = kLauncher.Height();
@@ -1893,12 +1943,46 @@ int Render(const std::string& akOut)
     return iResult ? 1 : 0;
 }
 
+std::atomic<bool> g_bInterrupted{false};
+
+// Only the save server, for a computer without the window up. New devices are allowed from the terminal.
+int ServeSaves(const std::string& akGame)
+{
+    if (!gog::IsGameFolder(akGame))
+        throw gog::Failure("No Oblivion in " + akGame + ".");
+    signal(SIGINT, [](int) { g_bInterrupted = true; });
+    signal(SIGTERM, [](int) { g_bInterrupted = true; });
+    ve::SaveServer kServer(akGame);
+    printf("Serving the saves in %s on port %d. In viblivion-mobile, tap Sync saves in the main or pause menu. Ctrl+C "
+           "stops.\n", ve::LocalSavesFolder(akGame).c_str(), kServer.Port());
+    while (!g_bInterrupted)
+    {
+        ve::SaveServer::Request kRequest;
+        if (kServer.TakeRequest(kRequest))
+        {
+            printf("\"%s\" (code %s) wants to sync saves. Allow it from now on? [y/N]\n", kRequest.kName.c_str(),
+                   kRequest.kCode.c_str());
+            char ac[16] = {};
+            if (!fgets(ac, sizeof(ac), stdin))
+                ac[0] = 0;
+            const bool bAllow = ac[0] == 'y' || ac[0] == 'Y';
+            kServer.Answer(kRequest.kKey, bAllow);
+            printf("%s\n", bAllow ? "Allowed." : "Not allowed.");
+        }
+        for (std::string k; kServer.TakeNews(k);)
+            printf("%s\n", k.c_str());
+        SDL_Delay(100);
+    }
+    return 0;
+}
+
 int Usage()
 {
     fprintf(stderr, "usage: ViblivionEverywhere [setup_*.exe]\n"
                     "       ViblivionEverywhere --update | --update-launcher | --install setup_*.exe [--force] |\n"
                     "                           --check setup_*.exe |\n"
                     "                           --parts setup_*.exe | --to-switch CARD | --to-ios [--device UDID] | --sync-saves |\n"
+                    "                           --serve-saves |\n"
                     "                           --make-ipa [OUT.ipa] |\n"
                     "                           --render out.bmp  [--game DIR]\n");
     return 2;
@@ -1942,6 +2026,7 @@ int main(int argc, char** argv)
             return Usage();
     }
     if (kInstaller.empty() && kMode != "--update" && kMode != "--to-ios" && kMode != "--sync-saves" &&
+        kMode != "--serve-saves" &&
         kMode != "--update-launcher" && kMode != "--make-ipa")
         return Usage();
     if (kMode == "--render")
@@ -1969,6 +2054,8 @@ int main(int argc, char** argv)
         }
         else if (kMode == "--sync-saves")
             printf("%s\n", ve::SyncSaves(kDest, kJob).c_str());
+        else if (kMode == "--serve-saves")
+            return ServeSaves(kDest);
         else if (kMode == "--to-ios")
         {
             bool bKept = false;
