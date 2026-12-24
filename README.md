@@ -8,8 +8,8 @@
 
 A launcher for [viblivion](https://github.com/new-coke/viblivion), the native 64-bit port of The Elder Scrolls IV:
 Oblivion, on Windows, Linux and macOS. It keeps viblivion up to date, installs the game from GOG's offline installer,
-turns mods on and off, and copies the game to a Nintendo Switch or puts it on an iPhone or iPad, in the style of the
-original game's launcher.
+turns mods on and off, copies the game to a Nintendo Switch or puts it on an iPhone or iPad, and syncs your saves with
+them and with Android over Wi-Fi, in the style of the original game's launcher.
 
 Needs the original 2006 Oblivion (Game of the Year Deluxe, GOG or Steam), not Oblivion Remastered. No game data or
 game art is included.
@@ -24,7 +24,7 @@ game art is included.
   build it downloads is theirs, from their releases.
 - **[tes4decomp-public](https://github.com/SurDno/tes4decomp-public)** by **SurDno**: the source reconstruction of
   Oblivion that viblivion is built on. All decompilation credit goes to that project.
-- **ViblivionEverywhere** and **[viblivion-mobile](https://github.com/sivikee/viblivion-mobile)**, viblivion's iOS port, by
+- **ViblivionEverywhere** and **[viblivion-mobile](https://github.com/sivikee/viblivion-mobile)**, viblivion's iOS and Android port, by
   **sivikee**, made together with Claude.
 - [Uncial Antiqua](https://github.com/google/fonts/tree/main/ofl/uncialantiqua) (SIL Open Font License) for the
   labels the original launcher has no art for, [stb_truetype](https://github.com/nothings/stb) to draw them, and
@@ -87,7 +87,7 @@ launcher is downloaded, put in place of this one and started.
   Oblivion on it. Each save goes where it's missing; where copies differ, the newest wins (a save and its OBSE
   co-save move together). Nothing is deleted, and a save about to be replaced is first kept in the game's
   `SaveSyncBackup` folder.
-- **Save sync with viblivion-mobile**, over your Wi-Fi. While the launcher is open (Play closes it), it serves this
+- **Save sync with viblivion-mobile** (iPhone, iPad and Android), over your Wi-Fi. While the launcher is open (Play closes it), it serves this
   computer's saves on the local network. In viblivion-mobile, tap **Sync saves** in the main or pause menu: it finds the
   launcher by itself. The first time, the launcher asks whether to allow that device; check that both show the same code.
   The rules are Sync my saves': the newest copy of each save wins, nothing is deleted, and a replaced save is first kept
