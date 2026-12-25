@@ -91,9 +91,10 @@ launcher is downloaded, put in place of this one and started.
   each that says whether it loads, as in the original launcher: click one (or Enter) to turn it on or off, OK to save
   `Plugins.txt`. Install to Switch, Install to iPhone/iPad and Install to Android take the load
   order along.
-- **Sync my saves.** Makes the saves the same on this computer, on a connected Switch's SD card (mounted here: in a
-  card reader, or over USB with hekate's USB storage) and, on a Mac, on every iPhone and iPad connected over USB with
-  Oblivion on it. Each save goes where it's missing; where copies differ, the newest wins (a save and its OBSE
+- **Sync my saves.** Makes the saves the same on this computer and on the devices connected to it with Oblivion on them:
+  a Switch's SD card (mounted here: in a card reader, or over USB with hekate's USB storage), Android phones and tablets
+  over USB (with USB debugging on, as for Install to Android) and, on a Mac, iPhones and iPads over USB. With more than
+  one connected, it asks whether to sync with one of them or all. Each save goes where it's missing; where copies differ, the newest wins (a save and its OBSE
   co-save move together). Nothing is deleted, and a save about to be replaced is first kept in the game's
   `SaveSyncBackup` folder.
 - **Save sync with viblivion-mobile** (iPhone, iPad and Android), over your Wi-Fi. While the launcher is open (Play closes it), it serves this
@@ -119,7 +120,9 @@ ViblivionEverywhere --update-launcher         replace this launcher with its lat
 ViblivionEverywhere --install setup_*.exe     install from GOG (--force replaces files already there)
 ViblivionEverywhere --check setup_*.exe       test a GOG download against its checksums
 ViblivionEverywhere --to-switch /path/to/card copy the game and the latest Switch build to an SD card
-ViblivionEverywhere --sync-saves              make the saves here, on a Switch card and on iPhones/iPads the same
+ViblivionEverywhere --sync-saves [--device ID]
+                                              make the saves here and on the connected devices (a Switch card,
+                                              iPhones, iPads, Android) the same, or only on that one
 ViblivionEverywhere --serve-saves             only the save sync for viblivion-mobile, until Ctrl+C
 ViblivionEverywhere --to-ios [--device UDID]  sign and install the iOS build on the connected iPhone or iPad
                                               (the first one, without --device), and copy the game into it

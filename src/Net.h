@@ -6,6 +6,7 @@
 
 #include "GogInstall.h"
 
+#include <memory>
 #include <mutex>
 #include <string>
 #include <utility>
@@ -33,7 +34,8 @@ namespace ve
     // Install to Android (any computer, over USB with adb): installs viblivion's latest Android build (the newest
     // release of sivikee/viblivion-mobile with an .apk; VIBLIVION_ANDROID_RELEASES_URL overrides) and copies akGame's
     // game into its folder. With the game there already (*apKeptGame) only files the device lacks are added. adb is the
-    // computer's own, or else Google's, downloaded to a temporary folder in akGame and removed at the end. akDevice: a serial; empty: the only device connected.
+    // computer's own, or else Google's, downloaded to a temporary folder in akGame and removed at the end. akDevice: a
+    // serial; empty: the only device connected.
     // Returns the version. Throws gog::Failure.
     std::string InstallToAndroid(const std::string& akGame, gog::Job& akJob, const std::string& akDevice = std::string(),
                                  bool* apKeptGame = nullptr);
@@ -59,11 +61,25 @@ namespace ve
     // akText with every line ending in \n alone: the game outside Windows reads a \r left on as part of the name.
     std::string UnixLines(const std::string& akText);
 
-    // Sync my saves: the game's saves here, on any connected Switch SD card (a mounted drive with switch/oblivion)
-    // and on a connected iPhone or iPad (macOS with Xcode), made the same both ways. Each save goes where it is
+    // Where Sync my saves can go: the connected Switch SD cards (mounted drives with switch/oblivion), iPhones and
+    // iPads (macOS with Xcode) and Android devices (adb: the computer's own, or else Google's, kept in a temporary
+    // folder in akGame while the result lives). Each device: an ID and a name. kNotes: what was left out, and why.
+    struct AdbHome;
+    struct SyncDevices
+    {
+        std::vector<std::pair<std::string, std::string>> kDevices;
+        std::vector<std::string> kNotes;
+        std::shared_ptr<AdbHome> pAdb;
+    };
+    // Throws gog::Failure when there's none.
+    SyncDevices FindSyncDevices(const std::string& akGame, gog::Job& akJob);
+
+    // Sync my saves: the game's saves here and on akDevices, or only on the one named akOnly (its ID, or that without
+    // the "android:" or so before it), made the same both ways. Each save goes where it is
     // missing; where copies differ the newest wins, a save with its OBSE co-save as one. Nothing is deleted, and a
     // save about to be replaced is first kept in <user folder>/SaveSyncBackup. Returns what it did, for the player.
-    std::string SyncSaves(const std::string& akGame, gog::Job& akJob);
+    std::string SyncSaves(const std::string& akGame, const SyncDevices& akDevices, const std::string& akOnly,
+                          gog::Job& akJob);
     // Where this computer's install keeps its saves.
     std::string LocalSavesFolder(const std::string& akGame);
     // Held while files in that folder are replaced: by Sync my saves, and by the save server (SaveServer.h).

@@ -569,11 +569,19 @@ if a[0] == 'install':
 elif a[0] == 'push':
     assert a[1] == '-a'
     shutil.copy2(a[2], here(a[3])); print('1 file pushed')
+elif a[0] == 'pull':
+    assert a[1] == '-a'
+    for p in a[2:-1]:
+        shutil.copy2(here(p), a[-1])
+elif a[1].startswith('pm path'):
+    if os.path.exists(os.path.join(device, 'no-app')):
+        sys.exit(1)
+    print('package:/data/app/base.apk')
 elif a[1].startswith('getprop'):
     print('37\r\narm64-v8a\r')
 elif a[1].startswith('stat -f'):
     print(open(os.path.join(device, 'free')).read())
-elif 'find . -type f' in a[1]:
+elif 'find . -type f -exec' in a[1]:
     top = here(a[1].split()[1])
     for d, _, fs in os.walk(top):
         for f in fs:
@@ -693,6 +701,80 @@ class Android(Releases):
             self.assertIn(message, r.stderr)
         self.assertEqual(self.to_android('--device', 'S2').returncode, 0)
         self.assertIn('-s S2 install', self.calls())
+
+    def sync(self, *args, card=''):
+        self.saves = os.path.join(self.tmp, 'saves')
+        os.makedirs(self.saves, exist_ok=True)
+        self.env.update(VE_SAVES_DIR=self.saves, VE_SYNC_CARD=card)   # no real card, iPhone or iPad
+        return self.run_launcher('--sync-saves', '--game', self.game, *args)
+
+    def save(self, folder, name, text, age):
+        write(os.path.join(folder, name), text)
+        os.utime(os.path.join(folder, name), (1700000000 - age, 1700000000 - age))
+
+    def test_sync_saves_both_ways(self):
+        there = os.path.join(self.files, 'My Games/Oblivion/Saves')
+        here = os.path.join(self.tmp, 'saves')
+        name = "Save 1 - It's (H\u00e9ro), Level 2"
+        self.save(there, name + '.ess', 'newer there', 0)
+        self.save(there, name + '.obse', 'newer co', 0)
+        self.save(here, name + '.ess', 'older here', 100)
+        self.save(there, 'b.ess', 'older there', 100)
+        self.save(here, 'b.ess', 'newer here', 0)
+        self.save(here, 'only here.ess', 'x', 0)
+        write(os.path.join(there, 'note.txt'), 'not a save')
+        r = self.sync()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        for folder in (here, there):
+            self.assertEqual(read(os.path.join(folder, name + '.ess')), 'newer there')
+            self.assertEqual(read(os.path.join(folder, name + '.obse')), 'newer co')
+            self.assertEqual(read(os.path.join(folder, 'b.ess')), 'newer here')
+            self.assertEqual(os.path.getmtime(os.path.join(folder, 'b.ess')), 1700000000)
+            self.assertEqual(read(os.path.join(folder, 'only here.ess')), 'x')
+        self.assertFalse(os.path.exists(os.path.join(here, 'note.txt')))
+        kept = {os.path.relpath(os.path.join(d, f), os.path.join(self.game, 'SaveSyncBackup')).split(os.sep, 1)[1]
+                for d, _, fs in os.walk(os.path.join(self.game, 'SaveSyncBackup')) for f in fs}
+        self.assertEqual(kept, {'this computer/' + name + '.ess', 'SM S942B/b.ess'})
+        self.assertIn('2 saves copied to SM S942B', r.stdout)
+        r = self.sync()   # nothing left to do
+        self.assertIn('No saves copied to SM S942B', r.stdout)
+
+    def test_sync_makes_the_folder_on_a_device_without_saves(self):
+        os.makedirs(self.files)
+        self.save(os.path.join(self.tmp, 'saves'), 'a.ess', 'a', 0)
+        self.assertEqual(self.sync().returncode, 0)
+        folder = os.path.join(self.files, 'My Games/Oblivion/Saves')
+        self.assertEqual(read(os.path.join(folder, 'a.ess')), 'a')
+        self.assertEqual(os.stat(folder).st_mode & 0o777, 0o777)   # the game writes there too
+
+    def test_sync_with_one_of_several(self):
+        card = os.path.join(self.tmp, 'card', 'switch', 'oblivion')
+        os.makedirs(self.files)
+        self.save(os.path.join(card, 'Saves'), 'card.ess', 'c', 0)
+        self.save(os.path.join(self.tmp, 'saves'), 'a.ess', 'a', 0)
+        r = self.sync('--device', 'S1', card=card)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        there = os.path.join(self.files, 'My Games/Oblivion/Saves')
+        self.assertEqual(os.listdir(there), ['a.ess'])
+        self.assertEqual(os.listdir(os.path.join(card, 'Saves')), ['card.ess'])   # left alone
+        r = self.sync('--device', 'nope', card=card)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn('S1  SM S942B', r.stderr)
+        r = self.sync(card=card)   # all of them
+        self.assertEqual(r.returncode, 0, r.stderr)
+        for folder in (there, os.path.join(card, 'Saves'), self.saves):
+            self.assertEqual(sorted(os.listdir(folder)), ['a.ess', 'card.ess'])
+
+    def test_sync_says_what_is_left_out(self):
+        self.set('state', 'S1:unauthorized')
+        r = self.sync()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("SM S942B hasn't allowed this computer", r.stderr)
+        self.set('state', 'S1:device')
+        self.set('no-app', '')
+        r = self.sync()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("Oblivion isn't on SM S942B", r.stderr)
 
     def test_no_room_or_another_key(self):
         self.set('free', '10 4096')
