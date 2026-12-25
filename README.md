@@ -74,6 +74,14 @@ launcher is downloaded, put in place of this one and started.
   Apple ID, make an empty iOS app with that bundle ID in Xcode and run it on the device once. Apps signed with a
   free Apple ID stop opening after 7 days; install again to renew. An update also brings the load order set in Data
   Files and any new files at the top of Data (mods' .esp, .esm and .bsa) to the device.
+- **Install to Android.** Connect the phone or tablet with a USB cable, unlock it, turn on USB debugging (Settings,
+  About phone, tap Build number seven times; then Developer options, USB debugging) and tap Allow when it asks about
+  this computer. It installs the latest Android build of
+  [viblivion-mobile](https://github.com/sivikee/viblivion-mobile/releases) and copies Data, `Oblivion_default.ini` and
+  `Plugins.txt` to the device (about 5.5 GB). Run it again for a new build: the game files and saves there stay, and
+  only files the device lacks (new mods) and the load order are added. It needs a 64-bit device with Android 10 or
+  newer. It uses `adb`, Google's tool for this. If this computer has none, the launcher downloads it into a temporary
+  folder in its own folder and removes it afterwards (on arm64 Linux, install your system's `adb` package).
 - **Make an iPhone/iPad .ipa** (Windows and Linux; on a Mac, Install to iPhone/iPad offers it too). Downloads the
   latest iOS build and puts this game inside the app (`Oblivion.app/Game`: Data, `Oblivion_default.ini`,
   `Plugins.txt`), written to the game folder as `Oblivion-<version>-ios.ipa` (about 5.5 GB). Sign and install it
@@ -81,7 +89,8 @@ launcher is downloaded, put in place of this one and started.
   settings stay in the app's Documents folder. Needs `zip` on Linux (`sudo apt install zip`).
 - **Data Files.** The plugins in Data (masters first, each kind by date, as the game loads them), with a box for
   each that says whether it loads, as in the original launcher: click one (or Enter) to turn it on or off, OK to save
-  `Plugins.txt`. Install to Switch and Install to iPhone/iPad take the load order along.
+  `Plugins.txt`. Install to Switch, Install to iPhone/iPad and Install to Android take the load
+  order along.
 - **Sync my saves.** Makes the saves the same on this computer, on a connected Switch's SD card (mounted here: in a
   card reader, or over USB with hekate's USB storage) and, on a Mac, on every iPhone and iPad connected over USB with
   Oblivion on it. Each save goes where it's missing; where copies differ, the newest wins (a save and its OBSE
@@ -115,6 +124,9 @@ ViblivionEverywhere --serve-saves             only the save sync for viblivion-m
 ViblivionEverywhere --to-ios [--device UDID]  sign and install the iOS build on the connected iPhone or iPad
                                               (the first one, without --device), and copy the game into it
                                               (macOS with Xcode)
+ViblivionEverywhere --to-android [--device SERIAL]
+                                              install the Android build on the connected device, and copy the
+                                              game to it
 ViblivionEverywhere --make-ipa [OUT.ipa]      the latest iOS build with the game inside, for a sideloading tool
 --game DIR                                    the game folder, instead of the launcher's own
 ```

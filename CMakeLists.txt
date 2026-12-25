@@ -38,8 +38,20 @@ if(NOT EXISTS ${IOS_SCRIPT_C} OR ${IOS_SCRIPT} IS_NEWER_THAN ${IOS_SCRIPT_C})
          "const unsigned int kInstallIosScriptSize = sizeof(kInstallIosScript);\n")
 endif()
 
+# The icon as well, for the window and the Dock; Windows takes the exe's own from ViblivionEverywhere.rc.
+set(ICON ${CMAKE_CURRENT_SOURCE_DIR}/src/ViblivionEverywhere.ico)
+set(ICON_C ${CMAKE_CURRENT_BINARY_DIR}/LauncherIcon.c)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${ICON})
+if(NOT EXISTS ${ICON_C} OR ${ICON} IS_NEWER_THAN ${ICON_C})
+    file(READ ${ICON} HEX HEX)
+    string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," HEX "${HEX}")
+    file(WRITE ${ICON_C} "/* src/ViblivionEverywhere.ico */\n"
+         "const unsigned char kLauncherIcon[] = {${HEX}};\n"
+         "const unsigned int kLauncherIconSize = sizeof(kLauncherIcon);\n")
+endif()
+
 add_executable(ViblivionEverywhere src/Launcher.cpp src/GogInstall.cpp src/Net.cpp src/SaveServer.cpp
-               src/Announce.cpp ${FONT_C} ${IOS_SCRIPT_C})
+               src/Announce.cpp ${FONT_C} ${IOS_SCRIPT_C} ${ICON_C})
 # The release tag this build is for (the release workflow passes it); a build of one's own is "dev" and never offers to
 # update itself.
 set(VE_VERSION "dev" CACHE STRING "The launcher's version: its release tag")
@@ -48,7 +60,7 @@ set_target_properties(ViblivionEverywhere PROPERTIES CXX_STANDARD 17 CXX_STANDAR
 # build/ViblivionEverywhere(.exe) with every generator, Visual Studio's per-configuration folders included.
 set_target_properties(ViblivionEverywhere PROPERTIES RUNTIME_OUTPUT_DIRECTORY $<1:${CMAKE_BINARY_DIR}>)
 if(WIN32)
-    target_sources(ViblivionEverywhere PRIVATE src/ViblivionEverywhere.manifest)
+    target_sources(ViblivionEverywhere PRIVATE src/ViblivionEverywhere.manifest src/ViblivionEverywhere.rc)
     set_target_properties(ViblivionEverywhere PROPERTIES WIN32_EXECUTABLE ON)
     target_compile_definitions(ViblivionEverywhere PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
     target_link_libraries(ViblivionEverywhere PRIVATE ole32 shell32 uuid ws2_32 iphlpapi)

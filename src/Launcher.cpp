@@ -15,6 +15,8 @@
 //   ViblivionEverywhere --to-ios [--device UDID]  signs and installs viblivion's iOS build on the connected iPhone or
 //                                              iPad (the first one, without --device) and copies the game into it
 //                                              (macOS with Xcode)
+//   ViblivionEverywhere --to-android [--device SERIAL]  installs viblivion's Android build on the connected device and
+//                                             copies the game to it, over USB with adb (downloaded if there's none)
 //   ViblivionEverywhere --make-ipa [OUT.ipa]   viblivion's latest iOS build with the game inside, for a sideloading
 //                                              tool (any computer)
 //   ViblivionEverywhere --render out.bmp       draws the window into a file (the tests)
@@ -64,6 +66,8 @@ namespace fs = std::filesystem;
 
 extern "C" const unsigned char kLauncherFont[];
 extern "C" const unsigned int kLauncherFontSize;
+extern "C" const unsigned char kLauncherIcon[];
+extern "C" const unsigned int kLauncherIconSize;
 
 namespace
 {
@@ -78,7 +82,7 @@ const int kColumnX = 302, kPlayY = 103, kExitY = 342;
 // The three entries, in the middle of that column at the original's spacing.
 const int kRowY[3] = {182, 222, 262};
 // The menu's rows: Play and Exit on the original art's rows (142 and 302); the text rows (Install from GOG, Install to
-// Switch, Install to iPhone/iPad on a Mac, Sync my saves, Update viblivion) spread evenly from 182 to above Exit.
+// Switch, Install to iPhone/iPad on a Mac, Install to Android, Sync my saves, Update viblivion) spread evenly from 182 to above Exit.
 const int kPlayRowY = 142, kTextRowY = 182, kExitRowY = 302;
 // Data Files: its list's rows (kListRows of kListRowH from kListY), and OK and Cancel under it.
 const int kListY = 134, kListRowH = 20, kListRows = 8, kListButtonsY = 302;
@@ -526,7 +530,7 @@ struct Texture
     }
 };
 
-enum class Action { Play, Install, Switch, Ios, Ipa, DataFiles, Sync, Update, Exit, Cancel, Toggle, Save, Close };
+enum class Action { Play, Install, Switch, Ios, Ipa, Android, DataFiles, Sync, Update, Exit, Cancel, Toggle, Save, Close };
 
 struct Button
 {
@@ -680,6 +684,7 @@ public:
 #else
             kRows.push_back({Action::Ipa, "Make an iPhone/iPad .ipa", bGame && bFree});
 #endif
+            kRows.push_back({Action::Android, "Install to Android", bGame && bFree});
             kRows.push_back({Action::DataFiles, "Data Files", bGame && bFree});
             kRows.push_back({Action::Sync, "Sync my saves", bGame && bFree});
             kRows.push_back({Action::Update, "Update viblivion", bFree && !ve::Platform().empty()});
@@ -865,7 +870,7 @@ private:
     int iSelected = 0;
     State eState = State::Menu;
     int iShownWidth = 0, iShownHeight = 0;
-    enum class Job { Gog, Update, Switch, Ios, Ipa, Sync, Launcher } eJob = Job::Gog;
+    enum class Job { Gog, Update, Switch, Ios, Ipa, Android, Sync, Launcher } eJob = Job::Gog;
     // The launcher's own update check (Start): its thread, the latest release's tag once bSelfChecked, and whether
     // the player was asked.
     std::thread kSelfCheck;
@@ -877,6 +882,8 @@ private:
     bool bSelfOffered = false;
     std::string kSyncReport;   // what Sync my saves did
     std::string kIosTag;   // the iOS build Install to iPhone put on the device
+    std::string kAndroidTag;       // the Android build Install to Android put on the device
+    bool bAndroidKeptGame = false;   // the game was there already
     std::string kIpa;      // the .ipa Make an iPhone/iPad .ipa wrote
     bool bDataFiles = false;           // the Data Files list is up
     std::vector<ve::Plugin> kPlugins;  // ...its plugins, as the player is setting them
@@ -1304,6 +1311,9 @@ private:
             if (std::string k = PickCard(); !k.empty())
                 BeginSwitch(k);
             break;
+        case Action::Android:
+            BeginAndroid();
+            break;
         case Action::Ios:
             BeginIos();
             break;
@@ -1414,6 +1424,24 @@ private:
                                    "AltStore and others) from any computer. The game is inside the app, so there's "
                                    "nothing to copy afterwards; your saves and settings stay in its Documents folder.";
                 SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "Make an iPhone/iPad .ipa", kMsg.c_str(), pWindow);
+            }
+            return;
+        }
+        if (eJob == Job::Android)
+        {
+            if (bCancelled)
+                kNote = "Cancelled.";
+            else if (!kError.empty())
+                SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Install to Android", kError.c_str(), pWindow);
+            else
+            {
+                kNote = bAndroidKeptGame ? "Updated on your device." : "Installed on your device.";
+                std::string kMsg = bAndroidKeptGame
+                    ? "Oblivion on your Android device now runs viblivion " + kAndroidTag +
+                          ". Its game files and saves there were kept."
+                    : "Oblivion (viblivion " + kAndroidTag + ") is on your Android device: start it from the app list.\n\n"
+                          "Without a controller it shows touch controls; connecting one hides them.";
+                SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "Install to Android", kMsg.c_str(), pWindow);
             }
             return;
         }
@@ -1541,6 +1569,30 @@ private:
         StartJob(Job::Switch, [this, akCard] { kWarning = ve::InstallToSwitch(kGame, akCard, kJob); });
     }
 
+    void BeginAndroid()
+    {
+        const SDL_MessageBoxButtonData kChoice[] = {{SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "Cancel"},
+                                                    {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 1, "Install"}};
+        const char kMsg[] = "Install Oblivion on your Android phone or tablet? Connect it with a USB cable, unlock it and "
+                            "turn on USB debugging (Settings, About phone, tap Build number seven times; then Developer "
+                            "options, USB debugging). Tap Allow when it asks about this computer.\n\n"
+                            "It installs viblivion's latest Android build and copies the game to the device (about 5.5 GB). "
+                            "Already there? Then it only updates the app, and the game files and saves there stay.\n\n"
+                            "It uses adb, Google's tool for this; if this computer has none, it's downloaded and removed again afterwards.";
+        SDL_MessageBoxData kData = {SDL_MESSAGEBOX_INFORMATION, pWindow, "Install to Android", kMsg, 2, kChoice, nullptr};
+        int iPressed = 0;
+        if (SDL_ShowMessageBox(&kData, &iPressed) || iPressed != 1)
+            return;
+        std::string kDevice;
+        if (!PickDevice("Install to Android", "More than one Android device is connected. Which one should Oblivion go on?",
+                        ve::AndroidDevices, kDevice))
+            return;
+        kNote.clear();
+        StartJob(Job::Android, [this, kDevice] {
+            kAndroidTag = ve::InstallToAndroid(kGame, kJob, kDevice, &bAndroidKeptGame);
+        });
+    }
+
     void BeginIos()
     {
 #ifdef __APPLE__
@@ -1560,7 +1612,8 @@ private:
         if (iPressed == 2)
             return StartIpa();
         std::string kDevice;
-        if (!PickIosDevice(kDevice))
+        if (!PickDevice("Install to iPhone/iPad", "More than one iPhone or iPad is connected. Which one should Oblivion go on?",
+                        ve::IosDevices, kDevice))
             return;
         kNote.clear();
         StartJob(Job::Ios, [this, kDevice] { kIosTag = ve::InstallToIos(kGame, kJob, kDevice, &bIosKeptGame); });
@@ -1590,17 +1643,17 @@ private:
         StartJob(Job::Ipa, [this] { kIpa = ve::MakeIosIpa(kGame, std::string(), kJob); });
     }
 
-#ifdef __APPLE__
-    // With more than one iPhone or iPad connected, asks which one gets the game. akDevice: its UDID, or empty when
-    // there is one or none (the install then takes it, or says none is connected). False: cancelled.
-    bool PickIosDevice(std::string& akDevice)
+    // With more than one device connected (apList), asks which one gets the game. akDevice: its ID, or empty when there
+    // is one or none (the install then takes it, or says none is connected). False: cancelled.
+    bool PickDevice(const char* apTitle, const char* apQuestion,
+                    std::vector<std::pair<std::string, std::string>> (*apList)(gog::Job&), std::string& akDevice)
     {
         akDevice.clear();
         std::vector<std::pair<std::string, std::string>> kDevices;
         try
         {
             gog::Job kList;
-            kDevices = ve::IosDevices(kList);
+            kDevices = apList(kList);
         }
         catch (const std::exception&)
         {
@@ -1616,8 +1669,7 @@ private:
             kButtonData.push_back({i == 0 ? (Uint32)SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT : 0u, (int)i + 1,
                                    kNames[i].c_str()});
         kButtonData.push_back({SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "Cancel"});
-        SDL_MessageBoxData kData = {SDL_MESSAGEBOX_INFORMATION, pWindow, "Install to iPhone/iPad",
-                                    "More than one iPhone or iPad is connected. Which one should Oblivion go on?",
+        SDL_MessageBoxData kData = {SDL_MESSAGEBOX_INFORMATION, pWindow, apTitle, apQuestion,
                                     (int)kButtonData.size(), kButtonData.data(), nullptr};
         int iPressed = 0;
         if (SDL_ShowMessageBox(&kData, &iPressed) || iPressed < 1 || iPressed > (int)kDevices.size())
@@ -1625,7 +1677,6 @@ private:
         akDevice = kDevices[iPressed - 1].first;
         return true;
     }
-#endif
 
 #ifdef _WIN32
     HWND Hwnd()
@@ -1841,6 +1892,27 @@ void LaunchGame(const std::string& akExe)
 #endif
 }
 
+// The window's icon, which on a Mac is the Dock's: the .ico's first image, 256x256, stored as an uncompressed 32-bit
+// bitmap, bottom row first.
+void SetIcon(SDL_Window* apWindow)
+{
+    auto U32 = [](unsigned int o) {
+        const unsigned char* p = kLauncherIcon + o;
+        return p[0] | p[1] << 8 | p[2] << 16 | (unsigned int)p[3] << 24;
+    };
+    const unsigned int uiImage = U32(6 + 12), uiPixels = uiImage + U32(uiImage);
+    const int n = (int)U32(uiImage + 4);
+    if (uiPixels + n * n * 4u > kLauncherIconSize)
+        return;
+    SDL_Surface* s = SDL_CreateRGBSurfaceWithFormat(0, n, n, 32, SDL_PIXELFORMAT_BGRA32);
+    if (!s)
+        return;
+    for (int y = 0; y < n; ++y)
+        memcpy((unsigned char*)s->pixels + y * s->pitch, kLauncherIcon + uiPixels + (n - 1 - y) * n * 4, n * 4);
+    SDL_SetWindowIcon(apWindow, s);
+    SDL_FreeSurface(s);
+}
+
 int RunWindow(const std::string& akInstaller)
 {
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "best");
@@ -1857,6 +1929,8 @@ int RunWindow(const std::string& akInstaller)
                                       : nullptr;
     if (!pRenderer && pWindow)
         pRenderer = SDL_CreateRenderer(pWindow, -1, 0);
+    if (pWindow)
+        SetIcon(pWindow);
     if (!pRenderer)
     {
         fprintf(stderr, "SDL: %s\n", SDL_GetError());
@@ -1982,6 +2056,7 @@ int Usage()
                     "       ViblivionEverywhere --update | --update-launcher | --install setup_*.exe [--force] |\n"
                     "                           --check setup_*.exe |\n"
                     "                           --parts setup_*.exe | --to-switch CARD | --to-ios [--device UDID] | --sync-saves |\n"
+                    "                           --to-android [--device SERIAL] |\n"
                     "                           --serve-saves |\n"
                     "                           --make-ipa [OUT.ipa] |\n"
                     "                           --render out.bmp  [--game DIR]\n");
@@ -2025,7 +2100,7 @@ int main(int argc, char** argv)
         else
             return Usage();
     }
-    if (kInstaller.empty() && kMode != "--update" && kMode != "--to-ios" && kMode != "--sync-saves" &&
+    if (kInstaller.empty() && kMode != "--update" && kMode != "--to-ios" && kMode != "--to-android" && kMode != "--sync-saves" &&
         kMode != "--serve-saves" &&
         kMode != "--update-launcher" && kMode != "--make-ipa")
         return Usage();
@@ -2056,6 +2131,13 @@ int main(int argc, char** argv)
             printf("%s\n", ve::SyncSaves(kDest, kJob).c_str());
         else if (kMode == "--serve-saves")
             return ServeSaves(kDest);
+        else if (kMode == "--to-android")
+        {
+            bool bKept = false;
+            std::string kTag = ve::InstallToAndroid(kDest, kJob, kDevice, &bKept);
+            printf(bKept ? "Oblivion on your device now runs viblivion %s (its game files and saves there were kept).\n"
+                         : "Oblivion (viblivion %s) is on your device: start it from the app list.\n", kTag.c_str());
+        }
         else if (kMode == "--to-ios")
         {
             bool bKept = false;
