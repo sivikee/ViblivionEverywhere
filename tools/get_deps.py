@@ -3,7 +3,7 @@
 #   SDL2's source, with --sdl, for a release build with SDL2 built in (tools/build_sdl.py).
 #
 #   python3 -I tools/get_deps.py [--sdl]
-import hashlib, os, sys, urllib.request
+import hashlib, os, sys, time, urllib.error, urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEPS = os.path.join(ROOT, 'deps')
@@ -48,9 +48,17 @@ def fetch(folder, name, url, digest):
     os.makedirs(os.path.dirname(dest), exist_ok=True)
     print('fetching', url)
     tmp = dest + '.part'
-    with urllib.request.urlopen(url, timeout=60) as r, open(tmp, 'wb') as f:
-        while block := r.read(1 << 20):
-            f.write(block)
+    for wait in (5, 15, 30, 60, 0):   # a busy server (5xx) or a dropped connection: again, five tries in all
+        try:
+            with urllib.request.urlopen(url, timeout=60) as r, open(tmp, 'wb') as f:
+                while block := r.read(1 << 20):
+                    f.write(block)
+            break
+        except OSError as e:   # URLError and timeouts are OSErrors too
+            if not wait or (isinstance(e, urllib.error.HTTPError) and e.code < 500 and e.code != 429):
+                raise
+            print(f'{e}; trying again in {wait} s', flush=True)
+            time.sleep(wait)
     got = sha256(tmp)
     if got != digest:
         os.remove(tmp)
