@@ -545,6 +545,166 @@ class Ipa(Releases):
         self.assertIn('install it first', r.stderr)
 
 
+# Stands in for adb: DEVICE is a folder that holds the device's /sdcard; every call is appended to calls.txt in it.
+FAKE_ADB = r'''#!PYTHON
+import os, shutil, subprocess, sys
+device, a = DEVICE, sys.argv[1:]
+state = open(os.path.join(device, 'state')).read()
+with open(os.path.join(device, 'calls.txt'), 'a') as f:
+    f.write(' '.join(a) + '\n')
+if a[0] == 'kill-server':
+    sys.exit(0)
+if a[0] == 'devices':
+    print('* daemon started successfully\nList of devices attached')
+    for s in state.split():
+        print(s.split(':')[0] + '   ' + s.split(':')[1] + ' usb:1 product:p model:SM_S942B device:d transport_id:1')
+    sys.exit(0)
+assert a[0] == '-s', a
+a = a[2:]
+here = lambda p: p.replace('/sdcard', os.path.join(device, 'sdcard'))
+if a[0] == 'install':
+    if os.path.exists(os.path.join(device, 'refuse')):
+        print('Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: signatures do not match]'); sys.exit(1)
+    shutil.copy(a[2], os.path.join(device, 'app.apk')); print('Success')
+elif a[0] == 'push':
+    assert a[1] == '-a'
+    shutil.copy2(a[2], here(a[3])); print('1 file pushed')
+elif a[1].startswith('getprop'):
+    print('37\r\narm64-v8a\r')
+elif a[1].startswith('stat -f'):
+    print(open(os.path.join(device, 'free')).read())
+elif 'find . -type f' in a[1]:
+    top = here(a[1].split()[1])
+    for d, _, fs in os.walk(top):
+        for f in fs:
+            p = os.path.join(d, f)
+            print(os.path.getsize(p), './' + os.path.relpath(p, top))
+else:
+    sys.exit(subprocess.call(['sh', '-c', here(a[1].replace('am force-stop io.github.viblivion; ', ''))]))
+'''
+
+
+@unittest.skipIf(WINDOWS, 'the adb stand-in is a script with a #! line')
+class Android(Releases):
+    """--to-android, with a stand-in adb."""
+    def setUp(self):
+        super().setUp()
+        for rel, data in (('Data/Oblivion.esm', 'esm'), ("Data/Music/It's (1)/a b.mp3", 'mp3'), ('Data/Mod.esp', 'esp'),
+                          ('Local/Oblivion/Plugins.txt', 'Oblivion.esm\r\nMod.esp\r\n'),
+                          ('Oblivion_default.ini', '[General]\n')):
+            write(os.path.join(self.game, rel), data.encode(), 'wb')
+        os.utime(os.path.join(self.game, 'Data', 'Mod.esp'), (1000000000, 1000000000))
+        self.device = os.path.join(self.tmp, 'device')
+        self.files = os.path.join(self.device, 'sdcard/Android/data/io.github.viblivion/files')
+        os.makedirs(os.path.join(self.device, 'sdcard'))
+        self.set('state', 'S1:device')
+        self.set('free', '10000000 4096')
+        self.adb = FAKE_ADB.replace('PYTHON', sys.executable).replace('DEVICE', repr(self.device))
+        # Only this adb: none of the computer's own.
+        self.bindir = os.path.join(self.tmp, 'adb-bin')
+        write(os.path.join(self.bindir, 'adb'), self.adb)
+        os.chmod(os.path.join(self.bindir, 'adb'), 0o755)
+        self.env['PATH'] = self.bindir + ':/usr/bin:/bin'
+        for v in ('ANDROID_HOME', 'ANDROID_SDK_ROOT'):
+            self.env.pop(v, None)
+        self.apk('v0.2.0')
+
+    def set(self, name, text):
+        write(os.path.join(self.device, name), text)
+
+    def apk(self, tag):
+        """The list of releases, an iOS one first, as on GitHub."""
+        folder = os.path.join(self.rel, 'download', 'android-' + tag)
+        name = f'viblivion-{tag}-android.apk'
+        write(os.path.join(folder, name), 'apk ' + tag)
+        ipa = os.path.join(self.rel, 'download', 'ios-v9.0.0', 'viblivion-v9.0.0-ios.ipa')
+        write(ipa, 'ipa')
+        def entry(tag, path):
+            return {'tag_name': tag, 'assets': [{'name': os.path.basename(path), 'size': os.path.getsize(path),
+                                                 'browser_download_url': file_url(path)}]}
+        answer = os.path.join(self.rel, 'list.json')
+        write(answer, json.dumps([entry('ios-v9.0.0', ipa), entry('android-' + tag, os.path.join(folder, name))]))
+        self.env['VIBLIVION_ANDROID_RELEASES_URL'] = file_url(answer)
+
+    def to_android(self, *args):
+        return self.run_launcher('--to-android', '--game', self.game, *args)
+
+    def calls(self):
+        return read(os.path.join(self.device, 'calls.txt'))
+
+    def test_installs_the_app_and_the_game(self):
+        r = self.to_android()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('viblivion v0.2.0', r.stdout)
+        self.assertEqual(read(os.path.join(self.device, 'app.apk')), 'apk v0.2.0')
+        self.assertEqual(read(os.path.join(self.files, "Data/Music/It's (1)/a b.mp3")), 'mp3')
+        self.assertEqual(os.path.getmtime(os.path.join(self.files, 'Data', 'Mod.esp')), 1000000000)
+        self.assertEqual(read(os.path.join(self.files, 'Oblivion_default.ini')), '[General]\n')
+        self.assertEqual(read(os.path.join(self.files, 'Local/Oblivion/Plugins.txt'), 'rb'), b'Oblivion.esm\nMod.esp\n')
+        self.assertEqual([f for _, _, fs in os.walk(self.device) for f in fs if f.endswith('.part')], [])
+        last = [c for c in self.calls().splitlines() if ' push ' in c][-1]
+        self.assertIn('Oblivion.esm', last)   # the sign that everything is there
+        self.assertNotIn('kill-server', self.calls())   # not our adb
+
+    def test_again_updates_the_app_and_keeps_the_game(self):
+        self.assertEqual(self.to_android().returncode, 0)
+        write(os.path.join(self.files, 'Data', 'Mod.esp'), 'changed there')
+        write(os.path.join(self.files, 'My Games/Oblivion/Saves/a.ess'), 'save')
+        write(os.path.join(self.game, 'Data', 'New.esp'), 'new')
+        self.apk('v0.3.0')
+        r = self.to_android()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('were kept', r.stdout)
+        self.assertEqual(read(os.path.join(self.device, 'app.apk')), 'apk v0.3.0')
+        self.assertEqual(read(os.path.join(self.files, 'Data', 'Mod.esp')), 'changed there')
+        self.assertEqual(read(os.path.join(self.files, 'Data', 'New.esp')), 'new')
+        self.assertEqual(read(os.path.join(self.files, 'My Games/Oblivion/Saves/a.ess')), 'save')
+
+    def test_a_cut_off_copy_goes_on(self):
+        write(os.path.join(self.files, 'Data', 'Mod.esp'), 'e')   # short, and no Oblivion.esm yet
+        self.assertEqual(self.to_android().returncode, 0)
+        self.assertEqual(read(os.path.join(self.files, 'Data', 'Mod.esp')), 'esp')
+
+    def test_downloads_adb_when_there_is_none(self):
+        os.remove(os.path.join(self.bindir, 'adb'))
+        if shutil.which('adb', path='/usr/bin:/bin'):
+            self.skipTest('adb is in /usr/bin')
+        tools = os.path.join(self.tmp, 'tools.zip')
+        make_archive(tools, {'platform-tools/adb': (self.adb.encode(), 0o755)})
+        self.env['VIBLIVION_PLATFORM_TOOLS_URL'] = file_url(tools)
+        before = sorted(os.listdir(self.game))
+        r = self.to_android()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(read(os.path.join(self.files, 'Data', 'Oblivion.esm')), 'esm')
+        self.assertTrue(self.calls().endswith('kill-server\n'))
+        self.assertEqual(sorted(os.listdir(self.game)), before)   # its folder is gone
+        self.env['VIBLIVION_PLATFORM_TOOLS_URL'] = file_url(os.path.join(self.tmp, 'none.zip'))
+        r = self.to_android()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("couldn't be downloaded from Google", r.stderr)
+        self.assertEqual(sorted(os.listdir(self.game)), before)
+
+    def test_says_what_is_wrong(self):
+        for state, message in (('', 'No Android device found'), ('S1:unauthorized', 'tap Allow'),
+                               ('S1:device S2:device', 'More than one')):
+            self.set('state', state)
+            r = self.to_android()
+            self.assertEqual(r.returncode, 1)
+            self.assertIn(message, r.stderr)
+        self.assertEqual(self.to_android('--device', 'S2').returncode, 0)
+        self.assertIn('-s S2 install', self.calls())
+
+    def test_no_room_or_another_key(self):
+        self.set('free', '10 4096')
+        r = self.to_android()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn('free, the game needs', r.stderr)
+        self.set('refuse', '')
+        r = self.to_android()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn('signed with another key', r.stderr)
+
+
 class SaveServer(Base):
     """--serve-saves, as viblivion-mobile talks to it."""
     KEY = '0123456789abcdef' * 2

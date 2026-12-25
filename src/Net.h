@@ -30,6 +30,16 @@ namespace ve
     // The iPhones and iPads connected over USB and paired with this Mac, as UDID and name; empty elsewhere.
     std::vector<std::pair<std::string, std::string>> IosDevices(gog::Job& akJob);
 
+    // Install to Android (any computer, over USB with adb): installs viblivion's latest Android build (the newest
+    // release of sivikee/viblivion-mobile with an .apk; VIBLIVION_ANDROID_RELEASES_URL overrides) and copies akGame's
+    // game into its folder. With the game there already (*apKeptGame) only files the device lacks are added. adb is the
+    // computer's own, or else Google's, downloaded to a temporary folder in akGame and removed at the end. akDevice: a serial; empty: the only device connected.
+    // Returns the version. Throws gog::Failure.
+    std::string InstallToAndroid(const std::string& akGame, gog::Job& akJob, const std::string& akDevice = std::string(),
+                                 bool* apKeptGame = nullptr);
+    // The Android devices connected and allowed, as serial and model; empty when this computer has no adb.
+    std::vector<std::pair<std::string, std::string>> AndroidDevices(gog::Job& akJob);
+
     // Make an iPhone/iPad .ipa (any computer): viblivion's latest iOS build with akGame's game inside the app
     // (Data, Oblivion_default.ini and Plugins.txt in Oblivion.app/Game), for any sideloading tool to sign and install.
     // Written to akOut, or to akGame/Oblivion-<version>-ios.ipa when akOut is empty. Returns the file. Throws

@@ -4,6 +4,7 @@
 #include <ctime>
 #include <set>
 #include <map>
+#include <memory>
 #include <atomic>
 #include <cerrno>
 #include <chrono>
@@ -43,6 +44,7 @@ namespace
     const char kReleases[] = "https://api.github.com/repos/new-coke/viblivion/releases/latest";
     // viblivion has no iOS release of its own yet: the fork that carries the iOS port publishes it.
     const char kIosReleases[] = "https://api.github.com/repos/sivikee/viblivion-mobile/releases/latest";
+    const char kAndroidReleases[] = "https://api.github.com/repos/sivikee/viblivion-mobile/releases?per_page=50";
     // The launcher's own releases (VE_LAUNCHER_RELEASES_URL replaces it: the tests).
     const char kLauncherReleases[] = "https://api.github.com/repos/sivikee/ViblivionEverywhere/releases/latest";
     const char kVersionFile[] = ".viblivion-version";
@@ -749,6 +751,364 @@ std::string InstallToIos(const std::string& akGame, gog::Job& akJob, const std::
 #endif
 }
 
+
+// ---- Android, through adb
+
+namespace
+{
+#ifdef _WIN32
+    const char kAdbName[] = "adb.exe";
+#else
+    const char kAdbName[] = "adb";
+#endif
+
+    // The adb on PATH or in an Android SDK; empty when there is none.
+    std::string FindAdb()
+    {
+        if (std::string k = gog::FindTool("adb"); !k.empty())
+            return k;
+        std::vector<std::string> kDirs;
+        for (const char* v : {"ANDROID_HOME", "ANDROID_SDK_ROOT"})
+            if (const char* p = getenv(v); p && *p)
+                kDirs.push_back(p);
+#ifdef _WIN32
+        if (const char* p = getenv("LOCALAPPDATA"))
+            kDirs.push_back(std::string(p) + "/Android/Sdk");
+#else
+        if (const char* p = getenv("HOME"))
+            for (const char* s : {"/Library/Android/sdk", "/Android/Sdk"})
+                kDirs.push_back(std::string(p) + s);
+#endif
+        std::error_code ec;
+        for (const std::string& d : kDirs)
+            if (std::string k = d + "/platform-tools/" + kAdbName; fs::is_regular_file(fs::u8path(k), ec))
+                return k;
+        return std::string();
+    }
+
+    // An adb and the device it talks to.
+    struct Adb
+    {
+        gog::Job& kJob;
+        std::string kPath, kSerial;
+        std::unique_ptr<gog::WorkFolder> pOwn;   // the folder of an adb downloaded for this run; goes with it
+
+        explicit Adb(gog::Job& akJob) : kJob(akJob) {}
+        ~Adb()
+        {
+            if (!pOwn || kPath.empty())
+                return;
+            // Its server stops first: running, it would keep the folder from being removed on Windows.
+            try
+            {
+                gog::Job kQuiet;
+                gog::RunTool({kPath, "kill-server"}, kQuiet, [](const std::string&) {});
+#ifdef _WIN32
+                std::this_thread::sleep_for(std::chrono::milliseconds(500));
+#endif
+            }
+            catch (const std::exception&)
+            {
+            }
+        }
+        // Runs it; the output's lines go to akOut. Returns the exit code.
+        int Run(const std::vector<std::string>& akArgs, std::vector<std::string>& akOut)
+        {
+            std::vector<std::string> kArgs = {kPath};
+            if (!kSerial.empty())
+            {
+                kArgs.push_back("-s");
+                kArgs.push_back(kSerial);
+            }
+            kArgs.insert(kArgs.end(), akArgs.begin(), akArgs.end());
+            akOut.clear();
+            int iCode = gog::RunTool(kArgs, kJob, [&](const std::string& s) {
+                std::string k = s;
+                while (!k.empty() && (k.back() == '\r' || k.back() == ' '))
+                    k.pop_back();
+                if (!k.empty() && k[0] != '*')   // "* daemon started successfully"
+                    akOut.push_back(k);
+            });
+            if (kJob.bCancel)
+                throw Failure("Cancelled");
+            return iCode;
+        }
+        std::vector<std::string> Shell(const std::string& akCommand)
+        {
+            std::vector<std::string> k;
+            Run({"shell", akCommand}, k);
+            return k;
+        }
+        // For what has to work: throws with adb's last line.
+        void Must(const std::vector<std::string>& akArgs, const char* apWhat)
+        {
+            std::vector<std::string> k;
+            if (Run(akArgs, k))
+                throw Failure(std::string(apWhat) + (k.empty() ? std::string(" The device may have been disconnected.") : " " + k.back()));
+        }
+    };
+
+    // Google's platform-tools, downloaded to akDir. Returns the adb in them.
+    std::string DownloadAdb(const std::string& akDir, gog::Job& akJob)
+    {
+#ifdef _WIN32
+        const char* pSystem = "windows";
+#elif defined(__APPLE__)
+        const char* pSystem = "darwin";
+#else
+        const char* pSystem = "linux";
+#ifndef __x86_64__
+        if (!getenv("VIBLIVION_PLATFORM_TOOLS_URL"))   // Google has no arm64 Linux build
+            throw Failure("Installing on Android needs adb, which isn't on this computer. Install your system's package "
+                          "(adb, or android-tools) and try again.");
+#endif
+#endif
+        const char* pUrl = getenv("VIBLIVION_PLATFORM_TOOLS_URL");
+        Release r;
+        r.kUrl = pUrl && *pUrl ? std::string(pUrl)
+                               : std::string("https://dl.google.com/android/repository/platform-tools-latest-") + pSystem + ".zip";
+        std::string kZip = akDir + "/platform-tools.zip";
+        akJob.fProgress = -1.f;
+        akJob.SetStage("Downloading adb (from Google)...");
+        try
+        {
+            Fetch(r.kUrl, kZip, akJob);
+        }
+        catch (const Failure& e)
+        {
+            if (akJob.bCancel)
+                throw;
+            throw Failure(std::string("Installing on Android needs adb, which isn't on this computer and couldn't be "
+                                      "downloaded from Google. ") + e.what());
+        }
+        Extract(kZip, akDir, akJob);
+        std::string kAdb = akDir + "/platform-tools/" + kAdbName;
+        std::error_code ec;
+        if (!fs::is_regular_file(fs::u8path(kAdb), ec))
+            throw Failure("The adb downloaded from Google can't be used.");
+#ifndef _WIN32
+        chmod(kAdb.c_str(), 0755);   // Python's unzip drops the mode
+#endif
+        akJob.Log("Downloaded adb for this install");
+        return kAdb;
+    }
+
+    struct AndroidDevice
+    {
+        std::string kSerial, kState, kModel;
+    };
+
+    std::vector<AndroidDevice> ListAndroid(Adb& akAdb)
+    {
+        std::vector<std::string> kLines;
+        std::vector<AndroidDevice> kOut;
+        akAdb.Run({"devices", "-l"}, kLines);
+        for (const std::string& s : kLines)
+        {
+            // "SERIAL   device usb:1-1 product:x model:SM_S942B device:m1s transport_id:1"
+            std::istringstream k(s);
+            AndroidDevice d;
+            k >> d.kSerial >> d.kState;
+            if (d.kState != "device" && d.kState != "unauthorized" && d.kState != "offline" && d.kState != "authorizing")
+                continue;
+            for (std::string w; k >> w;)
+                if (w.compare(0, 6, "model:") == 0)
+                    d.kModel = w.substr(6);
+            std::replace(d.kModel.begin(), d.kModel.end(), '_', ' ');
+            kOut.push_back(d);
+        }
+        return kOut;
+    }
+
+    // akText as one word of the device's shell.
+    std::string ShellQuote(const std::string& akText)
+    {
+        std::string k = "'";
+        for (char c : akText)
+            k += c == '\'' ? std::string("'\\''") : std::string(1, c);
+        return k + "'";
+    }
+
+    // Copies a file to the device under a temporary name first, so one cut short never passes for the whole. -a keeps
+    // its date: the plugins load by date.
+    void PushFile(Adb& akAdb, const std::string& akFrom, const std::string& akTo)
+    {
+        akAdb.Must({"push", "-a", akFrom, akTo + ".part"}, "Copying to the device failed.");
+        const std::string kPart = ShellQuote(akTo + ".part");   // adb's files belong to the shell: open them to the game
+        akAdb.Must({"shell", "chmod 666 " + kPart + "; mv -f " + kPart + " " + ShellQuote(akTo)}, "Copying to the device failed.");
+    }
+
+    // The newest release with an .apk, from the whole list: "latest" there is the iOS app.
+    Release LatestAndroid(gog::Job& akJob)
+    {
+        const char* pUrl = getenv("VIBLIVION_ANDROID_RELEASES_URL");
+        try
+        {
+            Release r = Latest("-android.apk", akJob, pUrl && *pUrl ? pUrl : kAndroidReleases);
+            // The first tag in the list may be another release's: .../releases/download/<tag>/<name>.
+            size_t e = r.kUrl.rfind('/'), s = e == std::string::npos || !e ? e : r.kUrl.rfind('/', e - 1);
+            if (s != std::string::npos)
+                r.kTag = r.kUrl.substr(s + 1, e - s - 1);
+            if (r.kTag.compare(0, 8, "android-") == 0)
+                r.kTag = r.kTag.substr(8);
+            return r;
+        }
+        catch (const Failure& e)
+        {
+            if (akJob.bCancel)
+                throw;
+            throw Failure(std::string("No Android build of viblivion to download (") + e.what() + ").");
+        }
+    }
+}
+
+std::vector<std::pair<std::string, std::string>> AndroidDevices(gog::Job& akJob)
+{
+    std::vector<std::pair<std::string, std::string>> k;
+    Adb kAdb(akJob);
+    kAdb.kPath = FindAdb();
+    if (!kAdb.kPath.empty())
+        for (const AndroidDevice& d : ListAndroid(kAdb))
+            if (d.kState == "device")
+                k.push_back({d.kSerial, d.kModel.empty() ? d.kSerial : d.kModel});
+    return k;
+}
+
+std::string InstallToAndroid(const std::string& akGame, gog::Job& akJob, const std::string& akDevice, bool* apKeptGame)
+{
+    if (apKeptGame)
+        *apKeptGame = false;
+    if (!gog::IsGameFolder(akGame))
+        throw Failure("There's no game here to copy yet: install it first.");
+    Adb kAdb(akJob);
+    kAdb.kPath = FindAdb();
+    if (kAdb.kPath.empty())
+    {
+        kAdb.pOwn = std::make_unique<gog::WorkFolder>(akGame, ".viblivion-adb-");
+        kAdb.kPath = DownloadAdb(kAdb.pOwn->kPath, akJob);
+    }
+
+    // 1. The device, before the downloads.
+    akJob.fProgress = -1.f;
+    akJob.SetStage("Looking for your Android device...");
+    std::vector<AndroidDevice> kDevices = ListAndroid(kAdb);
+    const AndroidDevice* pDevice = nullptr;
+    size_t uiReady = 0;
+    for (const AndroidDevice& d : kDevices)
+        if (akDevice.empty() ? d.kState == "device" : d.kSerial == akDevice)
+        {
+            pDevice = &d;
+            ++uiReady;
+        }
+    if (!pDevice && !kDevices.empty())
+        pDevice = &kDevices[0];
+    if (!pDevice || (!akDevice.empty() && !uiReady))
+        throw Failure("No Android device found. Connect it with a USB cable and unlock it, and turn on USB debugging: in "
+                      "Settings, About phone, tap Build number seven times, then turn on USB debugging in Developer "
+                      "options."
+#ifdef _WIN32
+                      " If it still isn't found, install its maker's USB driver (for Samsung, Samsung USB Driver)."
+#endif
+        );
+    if (pDevice->kState != "device")
+        throw Failure("Your Android device hasn't allowed this computer yet. Unlock it, tap Allow where it asks about USB "
+                      "debugging, then try again.");
+    if (uiReady > 1)
+        throw Failure("More than one Android device is connected. Leave only the one Oblivion should go on.");
+    kAdb.kSerial = pDevice->kSerial;
+    const std::string kName = pDevice->kModel.empty() ? std::string("your device") : pDevice->kModel;
+    std::vector<std::string> kLines = kAdb.Shell("getprop ro.build.version.sdk; getprop ro.product.cpu.abilist");
+    if (kLines.size() < 2)
+        throw Failure("Can't talk to " + kName + ". Unlock it and try again.");
+    if (atoi(kLines[0].c_str()) < 29 || kLines[1].find("arm64-v8a") == std::string::npos)
+        throw Failure("viblivion needs a 64-bit (arm64) device with Android 10 or newer, which " + kName + " isn't.");
+
+    // 2. The app.
+    akJob.SetStage("Checking for the latest viblivion for Android...");
+    Release r = LatestAndroid(akJob);
+    gog::WorkFolder kWork(TempDir(), "viblivion-android-");
+    std::string kApk = kWork.kPath + "/" + r.kName;
+    Download(r, "viblivion for Android", kApk, akJob);
+    akJob.fProgress = -1.f;
+    akJob.SetStage("Installing on " + kName + ". Allow it there if it asks...");
+    if (kAdb.Run({"install", "-r", kApk}, kLines))
+    {
+        std::string kAll;
+        for (const std::string& s : kLines)
+            kAll += s + " ";
+        if (kAll.find("INSTALL_FAILED_UPDATE_INCOMPATIBLE") != std::string::npos)
+            throw Failure("An Oblivion app from somewhere else is on " + kName + ", signed with another key, so Android won't "
+                          "update it. Uninstall it there, then try again. Uninstalling removes its saves: sync or copy "
+                          "them first.");
+        if (kAll.find("INSTALL_FAILED_VERSION_DOWNGRADE") != std::string::npos)
+            throw Failure(kName + " has a newer viblivion than the latest release.");
+        throw Failure(kName + " didn't install the app: " + (kLines.empty() ? std::string("adb gave no reason.") : kLines.back()));
+    }
+    akJob.Log("Installed " + r.kName + " on " + kName);
+
+    // 3. The game, into the app's folder. Oblivion.esm goes last: the app takes it as the sign that all is there.
+    const std::string kHome = "/sdcard/Android/data/io.github.viblivion/files", kTo = kHome + "/Data";
+    akJob.SetStage("Looking at the files on " + kName + "...");
+    kAdb.Must({"shell", "am force-stop io.github.viblivion; mkdir -p " + kTo + " " + kHome + "/Local/Oblivion"
+                          " && { chmod 777 " + kHome + " " + kTo + " " + kHome + "/Local " + kHome + "/Local/Oblivion"
+                          " 2>/dev/null; true; }"},
+              "The app's folder on the device can't be opened. Start Oblivion there once and choose your game folder in it "
+              "instead.");
+    std::map<std::string, unsigned long long> kThere;
+    for (const std::string& s : kAdb.Shell("cd " + kTo + " && find . -type f -exec stat -c '%s %n' {} +"))
+        if (size_t i = s.find(" ./"); i != std::string::npos)
+            kThere[LowerCase(s.substr(i + 3))] = strtoull(s.c_str(), nullptr, 10);
+    const bool bKept = kThere.count("oblivion.esm") != 0;
+    const std::string kData = gog::Child(akGame, "Data");
+    std::vector<std::pair<fs::path, unsigned long long>> kCopy;
+    std::set<std::string> kDirs;
+    unsigned long long uiNeed = 0;
+    for (const auto& f : Files(kData))
+    {
+        std::string kRel = f.first.generic_u8string();
+        auto it = kThere.find(LowerCase(kRel));
+        // A game already there keeps its own files; a first copy that was cut short goes on.
+        if (it != kThere.end() && (bKept || it->second == f.second))
+            continue;
+        kCopy.push_back(f);
+        uiNeed += f.second;
+        if (size_t i = kRel.rfind('/'); i != std::string::npos)
+            kDirs.insert(kRel.substr(0, i));
+    }
+    std::stable_partition(kCopy.begin(), kCopy.end(),
+                          [](const auto& f) { return LowerCase(f.first.generic_u8string()) != "oblivion.esm"; });
+    kLines = kAdb.Shell("stat -f -c '%a %S' /sdcard");
+    unsigned long long uiBlocks = 0, uiBlock = 0;
+    if (!kLines.empty() && (std::istringstream(kLines[0]) >> uiBlocks >> uiBlock) && uiBlocks * uiBlock < uiNeed + (64ull << 20))
+        throw Failure(kName + " has " + gog::Gb(uiBlocks * uiBlock) + " free, the game needs " +
+                      gog::Gb(uiNeed + (64ull << 20)) + ".");
+    for (const std::string& d : kDirs)
+        kAdb.Must({"shell", "mkdir -p -m 777 " + ShellQuote(kTo + "/" + d)}, "Copying to the device failed.");
+    akJob.bLong = true;
+    unsigned long long uiDone = 0;
+    auto Progress = [&] {
+        akJob.fProgress = uiNeed ? std::min(0.99f, (float)((double)uiDone / uiNeed)) : 0.99f;
+        akJob.SetStage("Copying the game... " + gog::Gb(uiDone) + " of " + gog::Gb(uiNeed));
+    };
+    // The ini before Data, so that a copy that got as far as Oblivion.esm has all it needs.
+    std::string kDefault = gog::Child(akGame, "Oblivion_default.ini");
+    if (!kDefault.empty() && kAdb.Shell("ls " + kHome + "/Oblivion_default.ini 2>/dev/null").empty())
+        PushFile(kAdb, kDefault, kHome + "/Oblivion_default.ini");
+    if (std::string kPlugins = UnixPluginsCopy(akGame, kWork.kPath); !kPlugins.empty())
+        PushFile(kAdb, kPlugins, kHome + "/Local/Oblivion/Plugins.txt");
+    for (const auto& f : kCopy)
+    {
+        Progress();
+        PushFile(kAdb, (fs::u8path(kData) / f.first).u8string(), kTo + "/" + f.first.generic_u8string());
+        uiDone += f.second;
+    }
+    akJob.fProgress = 1.f;
+    akJob.Log("Copied " + std::to_string(kCopy.size()) + " Data files (" + gog::Gb(uiNeed) + ")" +
+              (bKept ? "; the game was there already" : ""));
+    if (apKeptGame)
+        *apKeptGame = bKept;
+    return r.kTag;
+}
 
 std::string UnixLines(const std::string& akText)
 {
