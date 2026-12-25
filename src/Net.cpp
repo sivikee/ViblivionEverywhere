@@ -786,31 +786,43 @@ namespace
         return std::string();
     }
 
+}
+
+// An adb, and its folder when it was downloaded for this run: that goes with it.
+struct AdbHome
+{
+    std::string kPath;
+    std::unique_ptr<gog::WorkFolder> pFolder;
+
+    ~AdbHome()
+    {
+        if (!pFolder || kPath.empty())
+            return;
+        // Its server stops first: running, it would keep the folder from being removed on Windows.
+        try
+        {
+            gog::Job kQuiet;
+            gog::RunTool({kPath, "kill-server"}, kQuiet, [](const std::string&) {});
+#ifdef _WIN32
+            std::this_thread::sleep_for(std::chrono::milliseconds(500));
+#endif
+        }
+        catch (const std::exception&)
+        {
+        }
+    }
+};
+
+namespace
+{
     // An adb and the device it talks to.
     struct Adb
     {
         gog::Job& kJob;
         std::string kPath, kSerial;
-        std::unique_ptr<gog::WorkFolder> pOwn;   // the folder of an adb downloaded for this run; goes with it
+        std::shared_ptr<AdbHome> pHome;
 
         explicit Adb(gog::Job& akJob) : kJob(akJob) {}
-        ~Adb()
-        {
-            if (!pOwn || kPath.empty())
-                return;
-            // Its server stops first: running, it would keep the folder from being removed on Windows.
-            try
-            {
-                gog::Job kQuiet;
-                gog::RunTool({kPath, "kill-server"}, kQuiet, [](const std::string&) {});
-#ifdef _WIN32
-                std::this_thread::sleep_for(std::chrono::milliseconds(500));
-#endif
-            }
-            catch (const std::exception&)
-            {
-            }
-        }
         // Runs it; the output's lines go to akOut. Returns the exit code.
         int Run(const std::vector<std::string>& akArgs, std::vector<std::string>& akOut)
         {
@@ -893,6 +905,19 @@ namespace
         return kAdb;
     }
 
+    // The computer's adb, or a downloaded one in a temporary folder in akGame.
+    std::shared_ptr<AdbHome> OpenAdb(const std::string& akGame, gog::Job& akJob)
+    {
+        auto p = std::make_shared<AdbHome>();
+        p->kPath = FindAdb();
+        if (p->kPath.empty())
+        {
+            p->pFolder = std::make_unique<gog::WorkFolder>(akGame, ".viblivion-adb-");
+            p->kPath = DownloadAdb(p->pFolder->kPath, akJob);
+        }
+        return p;
+    }
+
     struct AndroidDevice
     {
         std::string kSerial, kState, kModel;
@@ -938,6 +963,10 @@ namespace
         akAdb.Must({"shell", "chmod 666 " + kPart + "; mv -f " + kPart + " " + ShellQuote(akTo)}, "Copying to the device failed.");
     }
 
+    // The app's folder on the device, and the saves in it.
+    const char kAndroidHome[] = "/sdcard/Android/data/io.github.viblivion/files";
+    const char kAndroidSaves[] = "/sdcard/Android/data/io.github.viblivion/files/My Games/Oblivion/Saves";
+
     // The newest release with an .apk, from the whole list: "latest" there is the iOS app.
     Release LatestAndroid(gog::Job& akJob)
     {
@@ -981,12 +1010,8 @@ std::string InstallToAndroid(const std::string& akGame, gog::Job& akJob, const s
     if (!gog::IsGameFolder(akGame))
         throw Failure("There's no game here to copy yet: install it first.");
     Adb kAdb(akJob);
-    kAdb.kPath = FindAdb();
-    if (kAdb.kPath.empty())
-    {
-        kAdb.pOwn = std::make_unique<gog::WorkFolder>(akGame, ".viblivion-adb-");
-        kAdb.kPath = DownloadAdb(kAdb.pOwn->kPath, akJob);
-    }
+    kAdb.pHome = OpenAdb(akGame, akJob);
+    kAdb.kPath = kAdb.pHome->kPath;
 
     // 1. The device, before the downloads.
     akJob.fProgress = -1.f;
@@ -1047,7 +1072,7 @@ std::string InstallToAndroid(const std::string& akGame, gog::Job& akJob, const s
     akJob.Log("Installed " + r.kName + " on " + kName);
 
     // 3. The game, into the app's folder. Oblivion.esm goes last: the app takes it as the sign that all is there.
-    const std::string kHome = "/sdcard/Android/data/io.github.viblivion/files", kTo = kHome + "/Data";
+    const std::string kHome = kAndroidHome, kTo = kHome + "/Data";
     akJob.SetStage("Looking at the files on " + kName + "...");
     kAdb.Must({"shell", "am force-stop io.github.viblivion; mkdir -p " + kTo + " " + kHome + "/Local/Oblivion"
                           " && { chmod 777 " + kHome + " " + kTo + " " + kHome + "/Local " + kHome + "/Local/Oblivion"
@@ -1355,18 +1380,60 @@ std::string LocalSavesFolder(const std::string& akGame)
 
 namespace
 {
-    // One place saves live: a folder here or on a card, or the iOS app's (pulled into a folder, pushed back after).
+    bool IsSave(const fs::path& akPath)
+    {
+        std::string e = akPath.extension().u8string();
+        std::transform(e.begin(), e.end(), e.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+        return e == ".ess" || e == ".obse";
+    }
+
+    // One place saves live: a folder here or on a card, or an app's on a device (pulled into a folder, pushed back
+    // after).
     struct SavePlace
     {
         std::string kName, kDir;
-        bool bIos = false;
-        std::string kPush;     // iOS: what goes back to the device
-        std::string kDevice;   // iOS: its UDID
+        std::string kPush;     // a device: the folder with what goes back to it
+        std::string kDevice;   // ...its UDID or serial
+        bool bAndroid = false;
     };
+
+    // Pulls the Android app's saves into akDir, with their dates.
+    void PullAndroidSaves(Adb& akAdb, const std::string& akDir, const std::string& akName)
+    {
+        const std::string kFailed = "Couldn't read the saves on " + akName + ".";
+        std::vector<std::string> kLines;
+        if (akAdb.Run({"shell", std::string("if cd '") + kAndroidSaves + "' 2>/dev/null; then find . -maxdepth 1 -type f; fi"}, kLines))
+            throw Failure(kFailed + (kLines.empty() ? std::string() : " " + kLines.back()));
+        std::vector<std::string> kNames;
+        for (const std::string& s : kLines)
+            if (s.compare(0, 2, "./") == 0 && IsSave(fs::u8path(s.substr(2))))
+                kNames.push_back(s.substr(2));
+        for (size_t i = 0; i < kNames.size();)
+        {
+            std::vector<std::string> kArgs = {"pull", "-a"};   // some at a time: a command line has its limits
+            for (size_t n = 0; n < 40 && i < kNames.size(); ++n, ++i)
+                kArgs.push_back(std::string(kAndroidSaves) + "/" + kNames[i]);
+            kArgs.push_back(akDir);
+            akAdb.Must(kArgs, kFailed.c_str());
+        }
+    }
+
+    void PushAndroidSaves(Adb& akAdb, const std::string& akDir, const std::string& akName)
+    {
+        const std::string kFailed = "Couldn't copy the saves to " + akName + ".";
+        const std::string kHome = kAndroidHome;
+        // Folders made here belong to adb: open them to the game. Those the game made stay as they are.
+        akAdb.Must({"shell", "cd " + kHome + " && for d in 'My Games' 'My Games/Oblivion' 'My Games/Oblivion/Saves'; do "
+                             "[ -d \"$d\" ] || mkdir -m 777 \"$d\" || exit 1; done"}, kFailed.c_str());
+        for (const auto& f : Files(akDir))
+            PushFile(akAdb, (fs::u8path(akDir) / f.first).u8string(), std::string(kAndroidSaves) + "/" + f.first.generic_u8string());
+    }
 
     // Mounted drives that hold the Switch build's folder (Install to Switch puts it in switch/oblivion).
     std::vector<std::string> SwitchCards()
     {
+        if (const char* p = getenv("VE_SYNC_CARD"))   // the tests: this one, or none
+            return *p ? std::vector<std::string>{p} : std::vector<std::string>();
         std::vector<std::string> kRoots, kCards;
 #ifdef _WIN32
         DWORD uiDrives = GetLogicalDrives();
@@ -1409,13 +1476,6 @@ namespace
         unsigned long long uiSize = 0;
     };
 
-    bool IsSave(const fs::path& akPath)
-    {
-        std::string e = akPath.extension().u8string();
-        std::transform(e.begin(), e.end(), e.begin(), [](unsigned char c) { return (char)std::tolower(c); });
-        return e == ".ess" || e == ".obse";
-    }
-
     // A place's saves, by file name.
     std::map<std::string, SaveFile> ListSaves(const std::string& akDir)
     {
@@ -1436,7 +1496,84 @@ std::timed_mutex& SavesLock()
     return s_k;
 }
 
-std::string SyncSaves(const std::string& akGame, gog::Job& akJob)
+SyncDevices FindSyncDevices(const std::string& akGame, gog::Job& akJob)
+{
+    akJob.fProgress = -1.f;
+    akJob.SetStage("Looking for your devices...");
+    SyncDevices k;
+    std::vector<std::string> kCards = SwitchCards();
+    for (const std::string& c : kCards)
+    {
+        std::string kName = "Switch's SD card";
+        if (kCards.size() > 1)   // told apart by the drive's name
+        {
+            fs::path kRoot = fs::u8path(c).parent_path().parent_path();
+            kName += " " + (kRoot.has_filename() ? kRoot.filename() : kRoot).u8string();
+        }
+        k.kDevices.push_back({"card:" + c, kName});
+    }
+    if (!getenv("VE_SYNC_CARD"))
+        for (const auto& d : IosDevices(akJob))
+            k.kDevices.push_back({"ios:" + d.first, d.second});
+    if (akJob.bCancel)
+        throw Failure("Cancelled");
+    try
+    {
+        k.pAdb = OpenAdb(akGame, akJob);
+        akJob.fProgress = -1.f;
+        akJob.SetStage("Looking for your devices...");
+        Adb kAdb(akJob);
+        kAdb.kPath = k.pAdb->kPath;
+        for (const AndroidDevice& d : ListAndroid(kAdb))
+        {
+            const std::string kName = d.kModel.empty() ? "Android device " + d.kSerial : d.kModel;
+            if (d.kState != "device")
+            {
+                k.kNotes.push_back(kName + " hasn't allowed this computer yet: unlock it and tap Allow where it asks about "
+                                   "USB debugging.");
+                continue;
+            }
+            kAdb.kSerial = d.kSerial;
+            std::string kAll;
+            for (const std::string& s : kAdb.Shell("pm path io.github.viblivion"))
+                kAll += s;
+            kAdb.kSerial.clear();
+            if (kAll.find("package:") != std::string::npos)
+                k.kDevices.push_back({"android:" + d.kSerial, kName});
+            else
+                k.kNotes.push_back("Oblivion isn't on " + kName + " (Install to Android first).");
+        }
+    }
+    catch (const Failure& e)
+    {
+        if (akJob.bCancel)
+            throw;
+        k.kNotes.push_back(std::string("Android devices weren't looked for. ") + e.what());   // the others still sync
+    }
+    // The names tell the devices apart, and are folders in SaveSyncBackup.
+    std::set<std::string> kNames;
+    for (auto& d : k.kDevices)
+    {
+        for (char& c : d.second)
+            if (strchr("/\\:*?\"<>|", c))
+                c = '-';
+        const std::string kBase = d.second;
+        for (int n = 2; !kNames.insert(d.second).second; ++n)
+            d.second = kBase + " (" + std::to_string(n) + ")";
+    }
+    if (k.kDevices.empty())
+    {
+        std::string kMsg = "Nothing to sync with. Connect an Android device with Oblivion on it over USB (with USB debugging "
+                           "on), a Switch's SD card (an SD card reader, or a USB storage mode such as hekate's) or, on a "
+                           "Mac, an iPhone or iPad with Oblivion on it.";
+        for (const std::string& n : k.kNotes)
+            kMsg += "\n\n" + n;
+        throw Failure(kMsg);
+    }
+    return k;
+}
+
+std::string SyncSaves(const std::string& akGame, const SyncDevices& akDevices, const std::string& akOnly, gog::Job& akJob)
 {
     std::lock_guard<std::timed_mutex> kSavesHeld(SavesLock());
     akJob.fProgress = -1.f;
@@ -1448,47 +1585,74 @@ std::string SyncSaves(const std::string& akGame, gog::Job& akJob)
     std::error_code ec;
     fs::create_directories(fs::u8path(kLocal), ec);
     kPlaces.push_back({"this computer", kLocal});
-    for (const std::string& c : SwitchCards())
-    {
-        std::string kSaves = gog::Child(c, "Saves");
-        if (kSaves.empty())
-            kSaves = c + "/Saves";
-        fs::create_directories(fs::u8path(kSaves), ec);
-        kPlaces.push_back({"the Switch's SD card", kSaves});
-    }
     gog::WorkFolder kWork(TempDir(), "viblivion-saves-");
     std::vector<std::string> kSkipped;
-#ifdef __APPLE__
+    if (akOnly.empty())
+        kSkipped = akDevices.kNotes;
+    bool bFound = false;
+    for (const auto& d : akDevices.kDevices)
     {
-        // Every connected iPhone and iPad with Oblivion on it.
-        std::vector<std::pair<std::string, std::string>> kDevices = IosDevices(akJob);   // UDID, name
-        std::string kLast;
+        const size_t c = d.first.find(':');
+        const std::string kKind = d.first.substr(0, c), kId = d.first.substr(c + 1);
+        if (!akOnly.empty() && akOnly != d.first && akOnly != kId)
+            continue;
+        bFound = true;
         if (akJob.bCancel)
             throw Failure("Cancelled");
-        for (size_t d = 0; d < kDevices.size(); ++d)
+        if (kKind == "card")
         {
-            std::string kPull = kWork.kPath + "/ios" + std::to_string(d);
-            int iCode = RunIosScript({"--device", kDevices[d].first, "--pull-saves", kPull}, kWork.kPath, akJob, kLast);
+            std::string kSaves = gog::Child(kId, "Saves");
+            if (kSaves.empty())
+                kSaves = kId + "/Saves";
+            fs::create_directories(fs::u8path(kSaves), ec);
+            kPlaces.push_back({d.second, kSaves});
+            continue;
+        }
+        SavePlace p;
+        p.kName = d.second;
+        p.kDevice = kId;
+        p.kDir = kWork.kPath + "/pull" + std::to_string(kPlaces.size());
+        p.kPush = kWork.kPath + "/push" + std::to_string(kPlaces.size());
+        akJob.SetStage("Reading the saves on " + p.kName + "...");
+        if (kKind == "android")
+        {
+            fs::create_directories(fs::u8path(p.kDir), ec);
+            p.bAndroid = true;
+            Adb kAdb(akJob);
+            kAdb.kPath = akDevices.pAdb->kPath;
+            kAdb.kSerial = kId;
+            PullAndroidSaves(kAdb, p.kDir, p.kName);
+        }
+#ifdef __APPLE__
+        else
+        {
+            std::string kLast;
+            int iCode = RunIosScript({"--device", kId, "--pull-saves", p.kDir}, kWork.kPath, akJob, kLast);
             if (akJob.bCancel)
                 throw Failure("Cancelled");
-            if (iCode == 0)
-            {
-                SavePlace p{kDevices[d].second, kPull, true, kWork.kPath + "/ios-push" + std::to_string(d)};
-                p.kDevice = kDevices[d].first;
-                fs::create_directories(fs::u8path(p.kPush), ec);
-                kPlaces.push_back(p);
-            }
-            else if (iCode == 4)
-                kSkipped.push_back("Oblivion isn't on " + kDevices[d].second + " (Install to iPhone/iPad first).");
-            else if (iCode != 3)
-                throw Failure(kLast.empty() ? "Couldn't read the saves on " + kDevices[d].second + "." : kLast);
+            if (iCode == 4)
+                kSkipped.push_back("Oblivion isn't on " + p.kName + " (Install to iPhone/iPad first).");
+            else if (iCode == 3)
+                kSkipped.push_back(p.kName + " isn't connected any more.");
+            else if (iCode)
+                throw Failure(kLast.empty() ? "Couldn't read the saves on " + p.kName + "." : kLast);
+            if (iCode)
+                continue;
         }
-    }
 #endif
+        fs::create_directories(fs::u8path(p.kPush), ec);
+        kPlaces.push_back(p);
+    }
+    if (!bFound)
+    {
+        std::string k = "No device " + akOnly + " to sync with. Connected:";
+        for (const auto& d : akDevices.kDevices)
+            k += "\n  " + d.first.substr(d.first.find(':') + 1) + "  " + d.second;
+        throw Failure(k);
+    }
     if (kPlaces.size() < 2)
     {
-        std::string k = "Nothing to sync with: connect a Switch's SD card (an SD card reader, or a USB storage mode "
-                        "such as hekate's) or, on a Mac, an iPhone or iPad with Oblivion on it.";
+        std::string k = "Nothing to sync with.";
         for (const std::string& s : kSkipped)
             k += "\n\n" + s;
         throw Failure(k);
@@ -1552,7 +1716,7 @@ std::string SyncSaves(const std::string& akGame, gog::Job& akJob)
                 if (akJob.bCancel)
                     throw Failure("Cancelled");
                 fs::path kSrc = fs::u8path(kPlaces[iFrom].kDir) / fs::u8path(f.first);
-                fs::path kDst = fs::u8path(kPlaces[i].bIos ? kPlaces[i].kPush : kPlaces[i].kDir) / fs::u8path(f.first);
+                fs::path kDst = fs::u8path(kPlaces[i].kPush.empty() ? kPlaces[i].kDir : kPlaces[i].kPush) / fs::u8path(f.first);
                 fs::path kOld = fs::u8path(kPlaces[i].kDir) / fs::u8path(f.first);
                 if (fs::exists(kOld, ec))
                 {
@@ -1571,22 +1735,34 @@ std::string SyncSaves(const std::string& akGame, gog::Job& akJob)
             ++kCopied[i];
         }
     }
-#ifdef __APPLE__
     for (const SavePlace& p : kPlaces)
-        if (p.bIos && !fs::is_empty(fs::u8path(p.kPush), ec))
+    {
+        if (p.kPush.empty() || fs::is_empty(fs::u8path(p.kPush), ec))
+            continue;
+        akJob.SetStage("Copying saves to " + p.kName + "...");
+        if (p.bAndroid)
+        {
+            Adb kAdb(akJob);
+            kAdb.kPath = akDevices.pAdb->kPath;
+            kAdb.kSerial = p.kDevice;
+            PushAndroidSaves(kAdb, p.kPush, p.kName);
+        }
+#ifdef __APPLE__
+        else
         {
             std::string kLast;
             if (RunIosScript({"--device", p.kDevice, "--push-saves", p.kPush}, kWork.kPath, akJob, kLast))
-                throw Failure(kLast.empty() ? "Couldn't copy the saves to your iPhone or iPad." : kLast);
+                throw Failure(kLast.empty() ? "Couldn't copy the saves to " + p.kName + "." : kLast);
         }
 #endif
+    }
     akJob.fProgress = 1.f;
     std::string kOut;
     for (size_t i = 0; i < kPlaces.size(); ++i)
         kOut += (kOut.empty() ? "" : "\n") + std::string(kCopied[i] ? std::to_string(kCopied[i]) : "No") +
                 (kCopied[i] == 1 ? " save" : " saves") + " copied to " + kPlaces[i].kName + ".";
     kOut = std::to_string(kStems.size()) + (kStems.size() == 1 ? " save" : " saves") + " across " +
-           std::to_string(kPlaces.size()) + " places, now the same everywhere.\n" + kOut;
+           std::to_string(kPlaces.size()) + " places, now the same in all of them.\n" + kOut;
     if (uiBackedUp)
         kOut += "\nThe " + std::to_string(uiBackedUp) + " replaced files are kept in " + kBackup + ".";
     for (const std::string& k : kSkipped)

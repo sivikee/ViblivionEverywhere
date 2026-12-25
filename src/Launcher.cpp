@@ -9,7 +9,8 @@
 //   ViblivionEverywhere --check setup_*.exe    tests the installer's files against their checksums
 //   ViblivionEverywhere --parts setup_*.exe    checks the .bin parts are beside it
 //   ViblivionEverywhere --to-switch CARD       copies the game and viblivion's latest Switch build to an SD card
-//   ViblivionEverywhere --sync-saves           makes the saves here, on a Switch card and on an iPhone/iPad the same
+//   ViblivionEverywhere --sync-saves [--device ID]  makes the saves here and on the connected devices (a Switch card, iPhones,
+//                                             iPads, Android), or only that one, the same
 //   ViblivionEverywhere --serve-saves          only the save sync server, until Ctrl+C: viblivion-mobile's Sync saves
 //                                              finds it on the network. The window runs it too.
 //   ViblivionEverywhere --to-ios [--device UDID]  signs and installs viblivion's iOS build on the connected iPhone or
@@ -870,7 +871,7 @@ private:
     int iSelected = 0;
     State eState = State::Menu;
     int iShownWidth = 0, iShownHeight = 0;
-    enum class Job { Gog, Update, Switch, Ios, Ipa, Android, Sync, Launcher } eJob = Job::Gog;
+    enum class Job { Gog, Update, Switch, Ios, Ipa, Android, SyncLook, Sync, Launcher } eJob = Job::Gog;
     // The launcher's own update check (Start): its thread, the latest release's tag once bSelfChecked, and whether
     // the player was asked.
     std::thread kSelfCheck;
@@ -880,6 +881,7 @@ private:
     std::atomic<bool> bSelfChecked{false};
     std::string kSelfLatest, kLauncherTag;
     bool bSelfOffered = false;
+    ve::SyncDevices kSyncDevices;   // what Sync my saves found connected
     std::string kSyncReport;   // what Sync my saves did
     std::string kIosTag;   // the iOS build Install to iPhone put on the device
     std::string kAndroidTag;       // the Android build Install to Android put on the device
@@ -1353,7 +1355,7 @@ private:
             break;
         case Action::Sync:
             kNote.clear();
-            StartJob(Job::Sync, [this] { kSyncReport = ve::SyncSaves(kGame, kJob); });
+            StartJob(Job::SyncLook, [this] { kSyncDevices = ve::FindSyncDevices(kGame, kJob); });   // then PickSync
             break;
         case Action::Update:
             kNote.clear();
@@ -1398,8 +1400,11 @@ private:
             }
             return;
         }
-        if (eJob == Job::Sync)
+        if (eJob == Job::SyncLook && kError.empty())
+            return PickSync();
+        if (eJob == Job::Sync || eJob == Job::SyncLook)
         {
+            kSyncDevices = ve::SyncDevices();
             if (bCancelled)
                 kNote = "Cancelled.";
             else if (!kError.empty())
@@ -1511,6 +1516,33 @@ private:
         });
         Layout();
         iSelected = FirstEnabled(0, 1);
+    }
+
+    // Sync my saves, once its devices are found: with more than one, asks which to sync with.
+    void PickSync()
+    {
+        const auto& kDevices = kSyncDevices.kDevices;
+        std::string kOnly;
+        if (kDevices.size() > 1)
+        {
+            std::vector<SDL_MessageBoxButtonData> kChoice = {{SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 1, "All devices"}};
+            for (size_t i = 0; i < kDevices.size(); ++i)
+                kChoice.push_back({0, (int)i + 2, kDevices[i].second.c_str()});
+            kChoice.push_back({SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "Cancel"});
+            SDL_MessageBoxData kData = {SDL_MESSAGEBOX_INFORMATION, pWindow, "Sync my saves",
+                                        "More than one device is connected. Which one should your saves be synced with?",
+                                        (int)kChoice.size(), kChoice.data(), nullptr};
+            int iPressed = 0;
+            if (SDL_ShowMessageBox(&kData, &iPressed) || iPressed < 1 || iPressed > (int)kDevices.size() + 1)
+            {
+                kSyncDevices = ve::SyncDevices();
+                kNote = "Cancelled.";
+                return;
+            }
+            if (iPressed > 1)
+                kOnly = kDevices[iPressed - 2].first;
+        }
+        StartJob(Job::Sync, [this, kOnly] { kSyncReport = ve::SyncSaves(kGame, kSyncDevices, kOnly, kJob); });
     }
 
     // A device asks to sync saves for the first time.
@@ -2055,7 +2087,8 @@ int Usage()
     fprintf(stderr, "usage: ViblivionEverywhere [setup_*.exe]\n"
                     "       ViblivionEverywhere --update | --update-launcher | --install setup_*.exe [--force] |\n"
                     "                           --check setup_*.exe |\n"
-                    "                           --parts setup_*.exe | --to-switch CARD | --to-ios [--device UDID] | --sync-saves |\n"
+                    "                           --parts setup_*.exe | --to-switch CARD | --to-ios [--device UDID] |\n"
+                    "                           --sync-saves [--device ID] |\n"
                     "                           --to-android [--device SERIAL] |\n"
                     "                           --serve-saves |\n"
                     "                           --make-ipa [OUT.ipa] |\n"
@@ -2128,7 +2161,7 @@ int main(int argc, char** argv)
                 printf("ViblivionEverywhere %s is the latest\n", pMine);
         }
         else if (kMode == "--sync-saves")
-            printf("%s\n", ve::SyncSaves(kDest, kJob).c_str());
+            printf("%s\n", ve::SyncSaves(kDest, ve::FindSyncDevices(kDest, kJob), kDevice, kJob).c_str());
         else if (kMode == "--serve-saves")
             return ServeSaves(kDest);
         else if (kMode == "--to-android")
